@@ -49,3 +49,21 @@ Open the VISE menu using `Insert` → `Extensions & Custom Menus` → `VI Emotes
 
 **Credits**
 Based on the Red Dead Redemption 2 Emote Wheel and HUD mod. Built on VISE by let ilav0.
+
+
+-------------------------------------------------------------------------------------------------------------
+
+
+## Credits & Licensing
+
+This project is a modified version of **VI Emotes**, originally created by **skicarver522**.
+
+- Original project: https://github.com/skicarver522/VI-Emotes
+- Original author: skicarver522
+- Original license: MIT License
+
+This fork contains modifications, improvements and additional changes made by VI Emotes Contributors.
+
+The original MIT License and copyright notices are preserved.
+
+All original credits remain with their respective authors.
