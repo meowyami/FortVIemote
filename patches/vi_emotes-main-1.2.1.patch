@@ -1,0 +1,457 @@
+--- a/scripts/vi_emotes.luau
++++ b/scripts/vi_emotes.luau
+@@ -8,14 +8,21 @@
+ --   B (hold)            open the wheel, release B to play the highlighted emote
+ --   B (tap)             stop the emote, or play the last one again
+ --   In the wheel        1-8 pick a slot, 0 clears it (release = nothing happens),
++--                       A-Z or / starts emote search (type a name), BACKSPACE deletes,
++--                       TAB pins the wheel open and toggles typing, UP / DOWN move the
++--                       selection, ENTER plays, ESC clears the search or closes the wheel,
+ --                       MOUSE WHEEL, COMMA / PERIOD or PAGE UP / PAGE DOWN change page,
+ --                       the mouse (with vise-mnk mouse look) or the right stick aims
+ --   Controller          hold D-pad LEFT to open the wheel, right stick aims,
+---                       LB / RB (L1 / R1) change page, B (Circle) cancels, Y (Triangle) toggles NPC sync,
++--                       LB / RB (L1 / R1) change page, B (Circle) cancels, A plays while pinned,
++--                       Y (Triangle) toggles NPC sync, X (Square) resets / unstucks,
+ --                       release D-pad LEFT to play; tap D-pad LEFT stops / repeats last emote
+ --   Y                   NPC sync: people nearby dance your emote with you; Y again stops them
++--   SHIFT + R           reset / unstuck while the wheel is open (when the wheel key is not R)
+ --   W during a walking emote (marked "W" in the wheel) walks while you dance;
+ --   any other move (A, S, D, SPACE) ends the emote.
++--   FX                  emotes with visual effects (marked "FX") draw them on the HUD:
++--                       rings, particles, beams, lightning, fireworks (e.g. Timeless' clock).
+ --
+ -- Keys avoid VODKA's own keyboard bindings and vise-mnk (I/J/K/L turn the camera there).
+ -- VISE menu: Insert > Extensions & Custom Menus > VI Emotes.
+@@ -347,6 +354,31 @@
+         pcall(vise.audio.play, ui_path)
+     end
+ end
++
++-- Redesigned wheel, search, HUD toast and status cards (scripts/lib/vi_emotes_ui.luau).
++-- Only two fields are added to vx: the main chunk is at Luau's 200-local limit.
++vx.UIX = require("vi_emotes_ui")
++vx.UIX.attach({
++    get_pages = function()
++        return pages
++    end,
++    get_all = function()
++        return all_emotes
++    end,
++    get_ui = function()
++        return ui
++    end,
++    get_settings = function()
++        return settings
++    end,
++    get_sync = function()
++        return sync_on
++    end,
++    get_current = function()
++        return current
++    end,
++    sound = ui_sound,
++})
+ 
+ -- ---------------------------------------------------------------------------
+ -- Natives (script tick only)
+@@ -2384,9 +2416,15 @@
+             main_page:set_label("max", max_label())
+         end)
+ 
+-        -- the emotes, 20 to a page
++        local search_page = bridge:add_menu("vi_emotes_search", "VI Emotes: Search", "")
++        search_page:add_action("tip", "Search the wheel: type A-Z", "Open the emote wheel and type a name to search every emote (TAB pins the wheel open, UP/DOWN or 1-8 pick a result, ENTER plays, ESC clears). Listed below: the first wheel pages that fit VISE's 32 KiB custom-menu limit.", function() end)
++        -- the emotes, 20 to a page (capped so the bridge JSON stays inside VISE's 32 KiB limit)
+         local per = 20
+         for p = 1, math.ceil(#rdr_emotes / per) do
++            if #(bridge:to_json()) > 27000 then
++                search_page:set_label("tip", `Search all {#rdr_emotes} emotes in the wheel (type A-Z)`)
++                break
++            end
+             local first, last = (p - 1) * per + 1, math.min(p * per, #rdr_emotes)
+             local page = bridge:add_menu(`vi_emotes_rdr_{p}`, `VI Emotes: {first}-{last}`, "")
+             for i = first, last do
+@@ -2565,8 +2603,8 @@
+ end
+ 
+ local function page_slots(): number
+-    local page = pages[ui.page]
+-    return if page then #page.emotes else 0
++    local page = vx.UIX.page(ui.page)
++    return if page then #page else 0
+ end
+ 
+ local function select_slot(slot: number?)
+@@ -2579,10 +2617,11 @@
+ end
+ 
+ local function change_page(delta: number)
+-    if #pages == 0 then
+-        return
+-    end
+-    ui.page = ((ui.page - 1 + delta) % #pages) + 1
++    local count = vx.UIX.page_count()
++    if count == 0 then
++        return
++    end
++    ui.page = ((ui.page - 1 + delta) % count) + 1
+     ui_sound("nav")
+     if ui.slot and ui.slot > page_slots() then
+         ui.slot = nil
+@@ -2596,6 +2635,7 @@
+     ui.wheel_open = open
+     wheel_scroll = 0
+     if open then
++        vx.UIX.opened()
+         -- settle pad buttons so anything already held when opening does not trigger at once
+         for _, btn in ipairs({ "LB", "RB", "LT", "RT", "B", "X", "Y" }) do
+             local d = pad_down(btn)
+@@ -2603,6 +2643,7 @@
+             pad_prev[btn] = d
+         end
+     else
++        vx.UIX.closed()
+         block_grace_t = 0.20
+     end
+     pcall(vise.events.emit, "vi_emotes:pose", { cmd = "wheel", open = if open then "1" else "0" })
+@@ -2613,7 +2654,29 @@
+ 
+ local function wheel_input()
+     poll_pad_edges()
+-    local reset_kb = settings.wheel_key ~= "R" and key_pressed("R")
++    if settings.pad_button ~= "B" and pad_pressed("B") then
++        open_wheel(false)
++        wheel_cancelled = true
++        return
++    end
++    if settings.pad_button ~= "Y" and pad_pressed("Y") then
++        enqueue({ kind = "sync" })
++    end
++    local action, chosen = vx.UIX.input()
++    if action == "play" and chosen then
++        open_wheel(false)
++        wheel_cancelled = true
++        vx.walk_reset = true
++        enqueue({ kind = "play", emote = chosen })
++        return
++    elseif action == "close" then
++        open_wheel(false)
++        wheel_cancelled = true
++        return
++    end
++    local typing = vx.UIX.is_typing()
++    local shift = key_down("SHIFT") or key_down("LSHIFT") or key_down("RSHIFT")
++    local reset_kb = settings.wheel_key ~= "R" and shift and key_pressed("R") and not typing
+     local reset_pad = settings.pad_button ~= "X" and pad_pressed("X")
+     if reset_kb or reset_pad then
+         open_wheel(false)
+@@ -2624,14 +2687,6 @@
+         enqueue({ kind = "reset" })
+         return
+     end
+-    if settings.pad_button ~= "B" and pad_pressed("B") then
+-        open_wheel(false)
+-        wheel_cancelled = true
+-        return
+-    end
+-    if settings.pad_button ~= "Y" and pad_pressed("Y") then
+-        enqueue({ kind = "sync" })
+-    end
+     if wheel_scroll ~= 0 then
+         -- Fortnite convention: scroll down (negative delta) = next page (+1), scroll up = previous (-1)
+         change_page(-wheel_scroll)
+@@ -2639,20 +2694,22 @@
+     end
+     local pad_prev_btn = if settings.pad_page_mode == "BUMPERS" then "LB" else "LT"
+     local pad_next_btn = if settings.pad_page_mode == "BUMPERS" then "RB" else "RT"
+-    if key_pressed("COMMA") or key_pressed("PAGEUP") or (settings.pad_button ~= pad_prev_btn and pad_pressed(pad_prev_btn)) then
++    if (not typing and key_pressed("COMMA")) or key_pressed("PAGEUP") or (settings.pad_button ~= pad_prev_btn and pad_pressed(pad_prev_btn)) then
+         change_page(-1)
+     end
+-    if key_pressed("PERIOD") or key_pressed("PAGEDOWN") or (settings.pad_button ~= pad_next_btn and pad_pressed(pad_next_btn)) then
++    if (not typing and key_pressed("PERIOD")) or key_pressed("PAGEDOWN") or (settings.pad_button ~= pad_next_btn and pad_pressed(pad_next_btn)) then
+         change_page(1)
+     end
+     local n = page_slots()
+-    for i = 1, math.min(n, SLOTS) do
+-        if key_pressed(tostring(i)) then
+-            select_slot(i)
+-        end
+-    end
+-    if key_pressed("0") then
+-        select_slot(nil)
++    if not typing then
++        for i = 1, math.min(n, SLOTS) do
++            if key_pressed(tostring(i)) then
++                select_slot(i)
++            end
++        end
++        if key_pressed("0") then
++            select_slot(nil)
++        end
+     end
+     local rx, ry = pad_axis("RX"), pad_axis("RY")
+     if rx * rx + ry * ry > 0.36 and n > 0 then
+@@ -2693,6 +2750,11 @@
+ 
+ vise.on_tick(function(dt: number)
+     local step = if dt > 0 and dt < 0.5 then dt else 1 / 60
++    vx.UIX.tick(step)
++    if vx.walk_reset then
++        vx.walk_reset = false
++        walk_asked = false
++    end
+ 
+     if ui.toast_t > 0 then
+         ui.toast_t -= step
+@@ -2841,15 +2903,14 @@
+             end
+         elseif hold_down then
+             hold_down = false
+-            if ui.wheel_open then
++            if ui.wheel_open and not vx.UIX.is_pinned() then
++                local emote = vx.UIX.selected(ui.page, ui.slot)
+                 open_wheel(false)
+-                local page = pages[ui.page]
+-                local emote = if page and ui.slot then page.emotes[ui.slot] else nil
+                 if emote then
+                     walk_asked = false
+                     enqueue({ kind = "play", emote = emote })
+                 end
+-            elseif not wheel_cancelled and hold_t < HOLD_OPEN_S and settings.quick_tap then
++            elseif not ui.wheel_open and not wheel_cancelled and hold_t < HOLD_OPEN_S and settings.quick_tap then
+                 if current then
+                     enqueue({ kind = "stop", everyone = false })
+                 elseif last_emote then
+@@ -2857,6 +2918,9 @@
+                     enqueue({ kind = "play", emote = last_emote })
+                 end
+             end
++        end
++        if ui.wheel_open and vx.UIX.is_pinned() and not down then
++            wheel_input()
+         end
+     end
+ 
+@@ -3097,160 +3161,12 @@
+ -- HUD
+ -- ---------------------------------------------------------------------------
+ 
+-local fonts = {}
+-for _, font in ipairs({ "vi_emotes/fortnite/Fortnite.ttf", "vi_emotes/font.ttf" }) do
+-    pcall(function()
+-        fonts.title = vise.ui.load_font(font, 34)
+-        fonts.label = vise.ui.load_font(font, 22)
+-        fonts.small = vise.ui.load_font(font, 18)
+-        fonts.badge = vise.ui.load_font(font, 13)
+-    end)
+-    if fonts.title then
+-        break
+-    end
+-end
+-
+-local function with_font(f, fn)
+-    local pushed = false
+-    if f then
+-        local ok, r = pcall(vise.ui.push_font, f)
+-        pushed = ok and r == true
+-    end
+-    fn()
+-    if pushed then
+-        vise.ui.pop_font()
+-    end
+-end
+-
+-local function text_centered(x: number, y: number, s: string, r: number, g: number, b: number, a: number)
+-    local w, h = vise.ui.measure_text(s)
+-    vise.ui.draw_text(x - w / 2 + 1.5, y - h / 2 + 1.5, s, 0, 0, 0, a * 0.7)
+-    vise.ui.draw_text(x - w / 2, y - h / 2, s, r, g, b, a)
+-end
+-
+--- splits a label into at most two lines that fit max_w
+-local function wrap2(s: string, max_w: number): { string }
+-    local w = vise.ui.measure_text(s)
+-    if w <= max_w then
+-        return { s }
+-    end
+-    local words = string.split(s, " ")
+-    local best = { s }
+-    for cut = 1, #words - 1 do
+-        local a = table.concat(words, " ", 1, cut)
+-        local b = table.concat(words, " ", cut + 1)
+-        local wa = vise.ui.measure_text(a)
+-        local wb = vise.ui.measure_text(b)
+-        if wa <= max_w and wb <= max_w then
+-            return { a, b }
+-        end
+-        best = { a, b }
+-    end
+-    return best
+-end
+-
+--- The RDR2 mod's wheel: 512 px images, hub radius ~100, icons on the ring at radius 178.
+-local function draw_wheel(vw: number, vh: number)
+-    local size = math.min(vw, vh) * 0.62
+-    local scale = size / 512
+-    local cx, cy = vw / 2, vh / 2
+-    local x0, y0 = cx - size / 2, cy - size / 2
+-    local page = pages[ui.page]
+-
+-    vise.ui.draw_rect(0, 0, vw, vh, 0, 0, 0, 0.25)
+-    if not vise.ui.draw_image(RDR_DIR .. "wheel_bg.png", x0, y0, size, size, 1, 1, 1, 0.96) then
+-        vise.ui.draw_rect(x0, y0, size, size, 0.15, 0.16, 0.24, 0.92, size / 2)
+-    end
+-    if ui.slot then
+-        vise.ui.draw_image(RDR_DIR .. `wheel_sel{ui.slot - 1}.png`, x0, y0, size, size, 1, 1, 1, 1)
+-    end
+-
+-    local icon = 104 * scale
+-    local ring = 178 * scale
+-    if page then
+-        for i = 1, SLOTS do
+-            local emote = page.emotes[i]
+-            if emote then
+-                local a = (i - 1) * (2 * math.pi / SLOTS)
+-                local x = cx + math.sin(a) * ring
+-                local y = cy - math.cos(a) * ring
+-                local sel = ui.slot == i
+-                local s = if sel then icon * 1.12 else icon
+-                local alpha = if sel then 1 else 0.72
+-                local drawn = emote.icon ~= nil and vise.ui.draw_image(emote.icon, x - s / 2, y - s / 2, s, s, 1, 1, 1, alpha)
+-                if not drawn then
+-                    with_font(fonts.small, function()
+-                        local lines = wrap2(string.upper(emote.label), 120 * scale)
+-                        local _, lh = vise.ui.measure_text("A")
+-                        for k, line in ipairs(lines) do
+-                            text_centered(x, y + (k - (#lines + 1) / 2) * lh * 1.05, line, 1, 1, 1, alpha)
+-                        end
+-                    end)
+-                end
+-                if emote.walk then
+-                    with_font(fonts.small, function()
+-                        text_centered(x + s * 0.42, y + s * 0.40, "W", 1, 0.85, 0.3, alpha)
+-                    end)
+-                end
+-                if emote.is_experimental then
+-                    with_font(fonts.badge or fonts.small, function()
+-                        local bw, bh = vise.ui.measure_text("EXP")
+-                        local pw, ph = bw + 10 * scale, bh + 4 * scale
+-                        local bx = x
+-                        local by = y - s * 0.46
+-                        vise.ui.draw_rect(bx - pw / 2, by - ph / 2, pw, ph, 1.0, 0.45, 0.14, alpha * 0.96, 4 * scale)
+-                        vise.ui.draw_text(bx - bw / 2, by - bh / 2, "EXP", 0.06, 0.07, 0.12, alpha)
+-                    end)
+-                elseif emote.is_new then
+-                    with_font(fonts.badge or fonts.small, function()
+-                        local bw, bh = vise.ui.measure_text("NEW")
+-                        local pw, ph = bw + 10 * scale, bh + 4 * scale
+-                        local bx = x
+-                        local by = y - s * 0.46
+-                        vise.ui.draw_rect(bx - pw / 2, by - ph / 2, pw, ph, 1.0, 0.84, 0.12, alpha * 0.96, 4 * scale)
+-                        vise.ui.draw_text(bx - bw / 2, by - bh / 2, "NEW", 0.06, 0.07, 0.12, alpha)
+-                    end)
+-                end
+-            end
+-        end
+-    end
+-
+-    -- the hub: the emote's name over the dotted line, the page under it
+-    local sel_emote = if page and ui.slot then page.emotes[ui.slot] else nil
+-    local name = if sel_emote then string.upper(sel_emote.label) else ""
+-    with_font(fonts.title, function()
+-        local lines = wrap2(name, 170 * scale)
+-        local _, lh = vise.ui.measure_text("A")
+-        for k, line in ipairs(lines) do
+-            text_centered(cx, cy - 14 * scale - (#lines - k) * lh, line, 1, 1, 1, 1)
+-        end
+-    end)
+-    with_font(fonts.small, function()
+-        if sel_emote and sel_emote.is_experimental then
+-            text_centered(cx, cy + 12 * scale, "EXPERIMENTAL PROP", 1.0, 0.56, 0.22, 0.98)
+-            local title = if page then page.title else "-"
+-            text_centered(cx, cy + 32 * scale, `{title}  {ui.page}/{#pages}`, 0.75, 0.78, 0.9, 0.95)
+-        else
+-            local title = if page then page.title else "-"
+-            text_centered(cx, cy + 24 * scale, `{title}  {ui.page}/{#pages}`, 0.75, 0.78, 0.9, 0.95)
+-        end
+-    end)
+-
+-    -- hints under the wheel
+-    with_font(fonts.small, function()
+-        local sync = if sync_on then "NPC SYNC ON" else "NPC SYNC"
+-        local page_pad = if settings.pad_page_mode == "BUMPERS" then "L1-R1" else "L2-R2"
+-        text_centered(cx, y0 + size + 22,
+-            `1-8 / RIGHT STICK  SELECT     SCROLL / {page_pad} / , .  PAGE     0 / CIRCLE  CANCEL`,
+-            0.85, 0.85, 0.9, 0.95)
+-        text_centered(cx, y0 + size + 44,
+-            `{sync} ({settings.sync_key} / TRIANGLE)     RESET / UNSTUCK (R / SQUARE)`,
+-            0.95, 0.86, 0.55, 0.95)
+-    end)
+-end
+-
+--- Pre-warm wheel background, selection wedges, and emote icons in the background (2 per HUD frame
+--- at alpha 0) so scrolling across wheel pages never decodes 8 PNGs synchronously on the render thread.
++-- The wheel, the search overlay, the HUD toast and the status cards are drawn by
++-- scripts/lib/vi_emotes_ui.luau (vx.UIX); this section pre-warms textures and forwards frames.
++
++-- Pre-warm wheel background, selection wedges, FX sprites and emote icons in the background
++-- (2 per HUD frame at alpha 0) so opening the wheel or searching never decodes PNGs synchronously
++-- on the render thread.
+ local prewarm_list: { string } = {}
+ local prewarm_idx = 1
+ ;(function() -- own frame: keeps these temporaries out of the main chunk's 200 registers
+@@ -3261,9 +3177,12 @@
+             table.insert(prewarm_list, p)
+         end
+     end
+-    push_tex(RDR_DIR .. "wheel_bg.png")
+-    for i = 0, SLOTS - 1 do
+-        push_tex(RDR_DIR .. `wheel_sel{i}.png`)
++    push_tex(UI_DIR .. "wheel_base.png")
++    for i = 1, SLOTS do
++        push_tex(UI_DIR .. `wheel_sel_{i}.png`)
++    end
++    for _, name in ipairs({ "p_bill", "p_bubble", "p_confetti", "p_diamond", "p_dot", "p_drop", "p_glow", "p_heart", "p_moon", "p_note", "p_petal", "p_snow", "p_star", "p_star5" }) do
++        push_tex("vi_emotes/fx/" .. name .. ".png")
+     end
+     for _, e in ipairs(rdr_emotes) do
+         push_tex(e.icon)
+@@ -3283,33 +3202,10 @@
+         prewarm_idx = last + 1
+     end
+     if ui.wheel_open then
+-        draw_wheel(vw, vh)
+-    end
+-    with_font(fonts.label, function()
+-        local lines = {}
+-        if settings.show_hud then
+-            if ui.playing then
+-                local note = if ui.music_on then "   + MUSIC" else ""
+-                local walk = if ui.walking then "   (WALKING)" else ""
+-                table.insert(lines, `{string.upper(ui.playing)}{note}{walk}`)
+-            end
+-            if ui.sync_count > 0 then
+-                local hint = if sync_on then `  ({settings.sync_key} to stop)` else ""
+-                table.insert(lines, `NPC sync: {ui.sync_count} dancing{hint}`)
+-            end
+-        end
+-        if ui.toast_t > 0 and ui.toast ~= "" then
+-            table.insert(lines, ui.toast)
+-        end
+-        local y = vh * 0.80
+-        for _, s in ipairs(lines) do
+-            local w, h = vise.ui.measure_text(s)
+-            vise.ui.draw_rect(vw / 2 - w / 2 - 14, y - 5, w + 28, h + 10, 0.03, 0.05, 0.14, 0.75, 6)
+-            vise.ui.draw_rect(vw / 2 - w / 2 - 14, y - 5, 4, h + 10, 0.35, 0.75, 1, 1, 2)
+-            vise.ui.draw_text(vw / 2 - w / 2, y, s, 1, 1, 1, 1)
+-            y += h + 14
+-        end
+-    end)
++        vx.guarded("wheel_ui", vx.UIX.draw_wheel, vw, vh)
++    else
++        vx.guarded("hud_ui", vx.UIX.draw_hud, vw, vh)
++    end
+ end)
+ 
+ -- ---------------------------------------------------------------------------

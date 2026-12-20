@@ -1,0 +1,37 @@
+MIT License
+
+Copyright (c) 2026 VI Emotes Fortnite Add-On contributors
+Copyright (c) 2026 VI Emotes Contributors (Cheesy VI-Emotes: Fortnite animations, audio, icons, pose plugin, FX data)
+Copyright (c) 2025 skicarver522 and VI Emotes Contributors (original VI Emotes v1.2.1)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+
+Third-party notices
+
+- Bundled UI fonts (addon/scripts/vi_emotes/ui/font_title.ttf, font_label.ttf,
+  font_small.ttf) are Barlow by Jeremy Tribby, licensed under the SIL Open
+  Font License, Version 1.1. The full license text is in
+  addon/scripts/vi_emotes/ui/OFL-Barlow.txt.
+
+- The release zip bundles assets from VI Emotes v1.2.1 (MIT) and Cheesy
+  VI-Emotes (MIT). Fortnite is a trademark of Epic Games; this is a
+  non-commercial fan project and is not affiliated with or endorsed by Epic
+  Games, Rockstar Games or the VISE project.
