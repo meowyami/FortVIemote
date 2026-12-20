@@ -1,7 +1,7 @@
 More-VI Emotes is a custom emote and party mod for GTA VI(based and build on the files from https://github.com/skicarver522/VI-Emotes ), featuring a Fortnite-style emote wheel, custom animations, synchronized NPC dancing, seamless music playback, and full keyboard, mouse, and controller support.
 
 **Features**
-- 129 unique emotes across 17 wheel pages.
+- 441 unique emotes across 72 wheel pages.
 - Custom skeletal animations and smooth transitions.
 - Party Mode with synchronization for up to 500 NPCs.
 - Walking and traversal emotes.
