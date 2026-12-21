@@ -216,6 +216,6 @@ endorsed by Epic Games, Rockstar Games or the VISE project.
 
 
 
-NOTE : this readme was written by AI I still made some changes to make it newer and with correct infos if u see any wrong infos that should be changed feel free to contact me on discord : meow.ami - or on tiktok : meowyami 
+NOTE : this readme was written by AI I still made some changes to make it newer and with correct infos if u see any wrong infos that should be changed feel free to contact me on discord : meow.ami - or on tiktok : meowy.ami 
 
-This repostiy does not contain any game files of Grand Theft Auto VI
+This repostiy does not contain any game files of the Game  Grand Theft Auto VI made by Rockstar Games
