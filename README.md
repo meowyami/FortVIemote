@@ -1,9 +1,8 @@
-# VI Emotes – Fortnite Add-On (550 Emotes + Search + FX)
+# VI Emotes – Fortnite Add-On (450 Emotes)
 
-An add-on for **[VI Emotes v1.2.1](https://github.com/skicarver522/VI-Emotes)** (GTA VI, VISE) that extends the
-emote wheel from 129 to **550 emotes** (129 original + **421 Fortnite**), adds a **redesigned emote wheel with
-instant search**, a cleaner HUD, and **procedural visual effects (FX)** for every emote that has them —
-including the golden **Timeless** clock.
+An Modified version of  **[VI Emotes v1.2.1](https://github.com/skicarver522/VI-Emotes)** (GTA VI, VISE) that extends the
+emote wheel from 129 to **450 emotes** (129 original + **421 Fortnite**), adds a **redesigned emote wheel with
+instant search**, a cleaner HUD
 
 > Fan project, non-commercial. Fortnite is a trademark of Epic Games. See [Credits & licenses](#credits--licenses).
 
@@ -23,7 +22,7 @@ including the golden **Timeless** clock.
 | Experimental (marked `EXP`) | 1 — Baller |
 | With intro + loop music | 276 |
 | Loop-only music | 145 |
-| With visual effects (marked `FX`) | 115 |
+| With visual effects (marked `FX`) | 115 | (currently removed)
 
 Selection of the 421: 100 curated Fortnite classics / originals / hit-song emotes, 250 more hit-song
 emotes and 71 iconic loop-only dances. Every emote ships its animation (`poses/<id>.vian`), icon
@@ -205,3 +204,18 @@ integrity, diff allowlist, Luau compilation and unknown-global checks), and writ
 
 Fortnite is a trademark of Epic Games. This is a non-commercial fan mod, not affiliated with or
 endorsed by Epic Games, Rockstar Games or the VISE project.
+
+
+
+
+
+
+
+
+
+
+
+
+NOTE : this readme was written by AI I still made some changes to make it newer and with correct infos if u see any wrong infos that should be changed feel free to contact me on discord : meow.ami - or on tiktok : meowyami 
+
+This repostiy does not contain any game files of Grand Theft Auto VI
