@@ -1,0 +1,32 @@
+v0.3.4-hotfix2 — 2026-12-22
+
+Fixes the two require() errors that stopped v0.3.4 from loading (confirmed in vise.log).
+
+Changelog
+- FIXED: "vi_emotes.luau:31: require() module exceeds source size limit" — the 1,047-entry
+  emote table was one 285 KB file, over VISE's 256 KiB require() limit. It is now split
+  into vi_emotes_rdr_1/2/3.luau (73 / 92 / 119 KB) and vi_emotes_rdr.luau just joins them.
+  Same 1,047 entries, same order.
+- FIXED: "visual effects module not loaded: require() rejected invalid or missing module" —
+  vi_emotes_fx.luau sat in scripts/ as a top-level script, so the main script could not
+  require it by name. It now lives in scripts/lib/vi_emotes_fx.luau like every other module.
+- FIXED: the icon atlas table was also split (vi_emotes_icons_1/2/3.luau, 40 KB each) so it
+  can never hit the same limit.
+- The "Visual effects (FX)" on/off toggle from hotfix 1 is in this build too.
+
+Verified in vise.log from the running game:
+  [VI Emotes] 1047 emotes in 131 wheel pages
+  [VI Emotes] ready: hold B (or DPAD_LEFT) for the emote wheel, Y for NPC sync
+  [VI FX] ready: source-timed effects for 2 emotes (Advanced Math glyphs, Grand Salute)
+
+Known bugs
+- Grand Salute's firework burst is not ported yet.
+- Visual effects are HUD billboards, not 3D meshes.
+
+In work
+- Real 3D effect meshes for the remaining emitters.
+
+discord : meow.ami
+TikTok : meowy.ami
+
+Feel free to contact me to report problems!
