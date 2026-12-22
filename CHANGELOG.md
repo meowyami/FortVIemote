@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.3.3 — 2026-12-22
+
+### Added
+
+- **477 more Fortnite emotes**: 570 → **1,047 emotes** in total (918 `fn_*`), 131 wheel pages.
+  Sources: the `VI-Emotes-Props-Update-1.4.0` catalog (`vi_emotes_rdr_part2/part3`) plus the
+  audio/icon/pose set from `VI-Emotes-ALL-Fortnite-Emotes-Full` (1.2.0).
+- **Full icon atlas**: `scripts/lib/vi_emotes_icons.luau` + `scripts/vi_emotes/ui/emote_icons_1..5.png`
+  (1,276 tiles). The wheel and the locker now draw every emote from the atlas (clipped 128px
+  tiles), falling back to the per-emote `icon.png` when an id is not in it.
+- **Page titles**: the hub shows a shelf name per page (`EMOTE WHEEL`, `DANCE FLOOR`,
+  `PARTY TRICKS`, `GOOFY MOVES`, `FORTNITE CLASSICS` …) instead of a bare `EMOTES`.
+- **Greatest-hits first page**: the wheel opens on a curated mix (Floss, Default Dance, Orange
+  Justice, Get Griddy, Electro Swing, Take The L, Miku Miku, Doot Doot); the rest keeps the
+  original catalog order (stable sort, no page loses its relative order).
+- **24 missing walking clips** for the new traversal emotes were pulled from the full
+  collection; the two emotes with no walk clip at all (`officechariot`,
+  `musicboxmannequin`) are now played in place instead of asking for a clip that does not exist.
+
+### Changed
+
+- `SETTINGS_VERSION` 12: `favourites` is validated on load.
+- `scripts/lib/vi_emotes_ui.luau`: shared `draw_emote_icon()` (atlas → icon.png → initial),
+  atlas module loaded through `pcall`, extra glow behind the locker when it is open.
+- `scripts/vi_emotes.luau`: `RDR_SORTED` (greatest-hits head + stable tail) and `PAGE_TITLES`
+  in `build_pages()`.
+- `scripts/lib/vi_emotes_rdr.luau`: 1,047 entries, header note updated, `officechariot` and
+  `musicboxmannequin` switched to `move = false`.
+
 ## v0.3.1 — 2026-12-22
 
 ### Fixed

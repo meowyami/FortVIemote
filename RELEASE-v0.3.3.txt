@@ -1,0 +1,31 @@
+Please support me by liking the Mod on Portwatch (https://portwatch-vi.xyz/mods/#more-vi-emotes) and giving this repo a star
+
+Changelog
+-added 477 more Fortnite emotes: the mod now has 1047 emotes in total (918 Fortnite), 131 wheel pages
+-added the full icon set: every emote now shows its Fortnite icon on the wheel and in the locker
+-added the missing walking clips for 24 traversal emotes and fixed two emotes that had no walk clip
+-new page titles so the wheel hub reads like a themed shelf instead of "EMOTES"
+-the wheel now opens on a greatest-hits page (Floss, Default Dance, Orange Justice, Get Griddy, ...)
+-made the icon drawing faster: one atlas per 8 emotes instead of one PNG per emote
+-better perf with 1047 emotes: the catalog is built once and the pages are plain tables
+-new GTA VI glow behind the locker so it reads as a separate panel
+-settings version 12 (favourites list is validated on load)
+-trimmed the last unused files, no used file was removed
+
+Known bugs
+-some looped emotes still have a visible seam
+-weird movements in some emotes
+-facial expressions are not in yet
+
+In work
+-Facial expression
+-vfx effects
+-better Ui and more clear
+-no fps dorps
+-and more
+
+discord : meow.ami
+
+TikTok : meowy.ami
+
+Feel free to contact me to report problems!
