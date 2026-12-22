@@ -1,5 +1,10 @@
 # VI Emotes – Fortnite Add-On (450 Emotes)
 
+> **v0.3.1 (2026-12-22)** — release notes: see [`CHANGELOG.md`](CHANGELOG.md).
+> The ready-to-install build is attached to the GitHub release
+> [`v0.3.1`](https://github.com/meowyami/FortVIemote/releases/tag/v0.3.1) as `v0.3.1.zip`
+> (drop `plugins/` and `scripts/` into your GTA VI / VISE folder).
+
 An Modified version of  **[VI Emotes v1.2.1](https://github.com/skicarver522/VI-Emotes)** (GTA VI, VISE) that extends the
 emote wheel from 129 to **450 emotes** (129 original + **421 Fortnite**), adds a **redesigned emote wheel with
 instant search**, a cleaner HUD
