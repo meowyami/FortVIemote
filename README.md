@@ -1,6 +1,6 @@
 # VI Emotes – Fortnite Add-On (1,047 Emotes)
 
-> **v0.3.4 (2026-12-22) — works now.** The release build is `v0.3.4-hotfix2.zip`; it loads in
+> **v0.3.4 (2026-12-22) — works now.** The release build is `v0.3.4.zip` (the hotfix-2 build); it loads in
 > game (confirmed in `vise.log`: `1047 emotes in 131 wheel pages`, `ready: hold B ...`,
 > `[VI FX] ready`). Release notes: [`CHANGELOG.md`](CHANGELOG.md).
 > Download: [`v0.3.4`](https://github.com/meowyami/FortVIemote/releases/tag/v0.3.4).

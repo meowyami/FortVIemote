@@ -1,7 +1,7 @@
 v0.3.4 — 2026-12-22 (release)
 
-It works now. This release is the hotfix 2 build (`v0.3.4-hotfix2.zip`); the older
-`v0.3.4.zip` that did not load has been removed from the release.
+It works now. The release asset `v0.3.4.zip` is the hotfix 2 build; the broken build
+was removed from the release.
 
 Confirmed in vise.log from the running game:
   [VI Emotes] 1047 emotes in 131 wheel pages
