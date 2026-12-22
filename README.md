@@ -22,7 +22,7 @@ instant search**, a cleaner HUD
 | Experimental (marked `EXP`) | 1 — Baller |
 | With intro + loop music | 276 |
 | Loop-only music | 145 |
-| With visual effects (marked `FX`) | 115 | (currently removed)
+| With visual effects (marked `FX`) | 115 (currently removed) | (currently removed)
 
 Selection of the 421: 100 curated Fortnite classics / originals / hit-song emotes, 250 more hit-song
 emotes and 71 iconic loop-only dances. Every emote ships its animation (`poses/<id>.vian`), icon
