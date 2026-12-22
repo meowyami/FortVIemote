@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.3.4 — 2026-12-22 (prerelease)
+
+- **Fixed: v0.3.3 did not load.** `vi_emotes.luau` had grown past Luau's per-chunk local
+  limit (202 top-level locals) so the script failed to compile and nothing ran. The
+  requires now live in one table (197 locals).
+- **Fixed:** two labels were Lua decimal escapes (mojibake) — now proper UTF-8.
+- **Fixed:** 24 missing walk clips added; `officechariot` and `musicboxmannequin` have no
+  walk clip upstream and are now non-walking (156 walking emotes).
+- **New: source-timed visual effects** (`vi_emotes_fx.luau`, `vi_emotes_fx_catalog.luau`,
+  `vi_emotes_fx_clock.luau`, `scripts/vi_emotes/fx/*.png`): Advanced Math's ±×÷= glyph
+  sprites and the Grand Salute root flash, timed from the emote's own baked timeline.
+  `FX` badge in the wheel and locker for emotes that have effects.
+
 ## v0.3.3 — 2026-12-22
 
 ### Added

@@ -1,0 +1,40 @@
+v0.3.4 — 2026-12-22 (prerelease)
+
+Fixes the v0.3.3 build (which did not load in game) and adds the source-timed visual
+effects for the emotes that have them.
+
+Changelog
+- FIXED: v0.3.3 did not work at all in game — the main script (vi_emotes.luau) declared
+  more top-level locals than Luau's per-chunk limit allows, so the script failed to
+  compile and never started. The requires are now folded into one table: the chunk is
+  back under the limit (197 locals, was 202).
+- FIXED: two emote labels were written as Lua decimal escapes ("clich\195\169"), which
+  render as mojibake — they are now proper UTF-8 ("cliché", "Pelé’s Air Punch").
+- FIXED: walk clips for the 24 Fortnite emotes that had none were added; officechariot
+  and musicboxmannequin have no walk clip upstream and are now marked non-walking
+  (156 walking emotes instead of 158 that could not walk).
+- NEW: visual effects for the emotes that have them, played from the emote's own baked
+  timeline (scripts/vi_emotes_fx.luau + lib/vi_emotes_fx_catalog.luau +
+  lib/vi_emotes_fx_clock.luau + scripts/vi_emotes/fx/*.png):
+  · Advanced Math — the +/-/x/÷/=/dot glyph sprites fly out of the hands and fade,
+    timed to the animation (source emitter samples, not a copy of a generic burst).
+  · Grand Salute — the root flash at 6.3 s of the emote.
+  · FX badge in the wheel and locker for every emote that has effects.
+- NEW: 1,047 emotes (129 original + 918 Fortnite), 131 wheel pages, full icon atlas
+  (5 sheets, 1,276 regions), page titles, greatest-hits first page.
+- NEW: locker browse panel (2x4 grid) + favourites (F / pad X), search across all
+  1,047 emotes, HUD status cards.
+
+Known bugs
+- Grand Salute's firework burst is not ported yet (upstream disabled the invented
+  fallback): the emote plays, the burst itself does not draw.
+- Visual effects are drawn as HUD sprites (billboards), not 3D meshes.
+
+In work
+- Real 3D effect meshes for the remaining emitters.
+- Loop seam polish for a few of the new Fortnite loops.
+
+discord : meow.ami
+TikTok : meowy.ami
+
+Feel free to contact me to report problems!
