@@ -1,0 +1,30 @@
+Please support me by liking the Mod on Portwatch (https://portwatch-vi.xyz/mods/#more-vi-emotes) and giving this repo a star
+
+Changelog
+-fixed the emote wheel opening when pressing R3 / right stick click
+-fixed loop flags on Doot Doot, Default Dance, Sad Trombone and Crash's Victory (they stop after one pass)
+-fixed traversal emotes looping back when switching between the dance and the walk clip (loop phase is kept)
+-all GTA controls are blocked while the wheel is open, including the camera stick and both stick clicks
+-added a locker panel on the right side of the screen to browse every emote
+-added favourites (F on keyboard, X on pad) with a FAV badge
+-added controller support for the locker (Y opens it, X favourites, LB/RB page, LMB/A plays)
+-new GTA VI palette: coral, palm gold and ink instead of the old blue
+-mouse wheel pages the locker, the wheel sits on the left of the screen now
+-trimmed unused files: 18 unused wheel textures and 26 unused *_move poses
+
+Known bugs
+-some looped emotes still have a visible seam
+-weird movements in some emotes
+
+In work
+-Facial expression
+-vfx effects
+-better Ui and more clear
+-no fps dorps
+-and more
+
+discord : meow.ami
+
+TikTok : meowy.ami
+
+Feel free to contact me to report problems!

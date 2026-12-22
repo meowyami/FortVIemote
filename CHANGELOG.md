@@ -1,5 +1,49 @@
 # Changelog
 
+## v0.3.1 — 2026-12-22
+
+### Fixed
+
+- **R3 / right-stick click no longer opens the emote wheel.** `RS` / `R3` is the aim-stick click,
+  so it is now removed from the rebind list, ignored by the pad reader (`pad_down` returns
+  `false` for `RS` / `R3` / `RIGHT_STICK`) and dropped from an old saved binding on load
+  (`SETTINGS_VERSION` 10 → 11). The control hash `0x7F8D09B8` is also blocked while the wheel is
+  open.
+- **Loop flags:** `dootdoot`, `defaultdance`, `sadtrombone` and `crashsvictory` are loops again
+  (their `.vian` clips already had `loops = 1`, the catalog said one-shot, so they stopped after
+  one pass).
+- **Traversal emotes looping back:** switching between an emote and its walk clip restarts the
+  clip at frame 0. The current loop phase is now tracked and passed with the play message
+  (`phase`), so toggling walk no longer jumps the animation back.
+- **GTA controls while the wheel is open:** the block list now also covers the stick controls
+  (`0x8FFFAF27`, `0x7380E7A8`, `0x4D8FB4C1`, `0xA6B769E9`) and both stick clicks
+  (`0x7F8D09B8`, `0xDB096B85`).
+
+### Added
+
+- **Locker panel** beside the wheel (right of the screen): every emote in the mod in a 2 × 4 grid
+  with icon, label and `FAV` badge. Toggle with `Y` (pad `Y`) or the `LOCKER` chip; `LMB` plays
+  the highlighted emote, `F` (pad `X`) favourites it, `MOUSE4/5`, `LB/RB` and the mouse wheel
+  page it. The wheel moved to the left of the screen to make room.
+- **Favourites:** `F` (pad `X`) in the wheel or the locker, shown as a coral `FAV` badge on the
+  tile and as the emote's type in the hub. Saved in `settings.favourites`.
+- **GTA VI palette:** the cyan accent is replaced by sun-bleached coral, palm gold and ink, with
+  a warm horizon band behind the wheel.
+
+### Changed
+
+- `SETTINGS_VERSION` 11; `favourites` is a new saved setting (list of emote ids).
+- `scripts/lib/vi_emotes_ui.luau`: locker + favourites API (`M.favourite`, `M.fav_ids`,
+  `M.locker_is_open`, `M.toggle_locker`, `M.locker_scroll`), `draw_locker`, LMB = play the
+  highlighted slot, RMB = previous slot, `F`/`X` favourite, `Y` locker.
+- `scripts/vi_emotes.luau`: persists favourites on the `fav` action, closes the locker when an
+  emote is played, forwards wheel notches to the locker.
+
+### Removed (unused files only)
+
+- 18 unused wheel textures (`vi_emotes/rdr/wheel_bg*.png`, `wheel_sel0..7*.png`).
+- 26 unused `*_move.vian` poses that no catalog entry references.
+
 ## 1.0.0 — 2026-12-20
 
 First public release of the VI Emotes Fortnite Add-On (for VI Emotes v1.2.1, VISE 0.7.0+).
