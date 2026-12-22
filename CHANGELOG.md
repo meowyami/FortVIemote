@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.3.4-hotfix2 — 2026-12-22
+## v0.3.4 — 2026-12-22 (release, hotfix 2 build)
 
 - **Fixed: `require() module exceeds source size limit`** (vise.log, vi_emotes.luau:31). The
   1,047-entry emote table was one 285 KB file, over VISE's 256 KiB require() limit. Now
@@ -12,7 +12,7 @@
 - Also split the icon atlas (`vi_emotes_icons_1/2/3.luau`, ~40 KB each).
 - Includes the hotfix-1 "Visual effects (FX)" toggle.
 
-## v0.3.4-hotfix1 — 2026-12-22
+### v0.3.4 hotfix 1
 
 - **New: visual effects can be switched off.** A "Visual effects (FX)" toggle in the VISE
   menu (VI Emotes) turns every effect sprite off; the effects module clears its state and
@@ -20,7 +20,7 @@
   startup and on each toggle (event `vi_emotes:pose` cmd `fx`), no reload needed.
 - Settings version 14.
 
-## v0.3.4 — 2026-12-22 (prerelease)
+### v0.3.4 initial prerelease
 
 - **Fixed: v0.3.3 did not load.** `vi_emotes.luau` had grown past Luau's per-chunk local
   limit (202 top-level locals) so the script failed to compile and nothing ran. The

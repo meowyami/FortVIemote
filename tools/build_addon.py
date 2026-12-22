@@ -2,7 +2,7 @@
 
 Adds: 421 Fortnite emotes (100 base + 250 intro+loop + 71 loop-only), redesigned emote wheel
 with instant search (scripts/lib/vi_emotes_ui.luau), HUD toast + status cards, and procedural
-visual effects for the 115 emotes that have them (scripts/vi_emotes_fx.luau + fx catalog).
+visual effects for the emotes that have them (scripts/lib/vi_emotes_fx.luau + fx catalog).
 
 Run from the repository root (see docs/BUILDING.md):
 
@@ -155,8 +155,19 @@ assert 'p_flame' not in fx_names, 'p_flame should be unused'
 print('FX SPRITES', fx_names)
 
 ADDON_FILES = [
-    'scripts/vi_emotes_fx.luau',
+    'scripts/vi_emotes.luau',
+    'scripts/lib/vi_emotes_fx.luau',
     'scripts/lib/vi_emotes_fx_catalog.luau',
+    'scripts/lib/vi_emotes_fx_clock.luau',
+    'scripts/lib/vi_emotes_icons.luau',
+    'scripts/lib/vi_emotes_icons_1.luau',
+    'scripts/lib/vi_emotes_icons_2.luau',
+    'scripts/lib/vi_emotes_icons_3.luau',
+    'scripts/lib/vi_emotes_list.luau',
+    'scripts/lib/vi_emotes_rdr.luau',
+    'scripts/lib/vi_emotes_rdr_1.luau',
+    'scripts/lib/vi_emotes_rdr_2.luau',
+    'scripts/lib/vi_emotes_rdr_3.luau',
     'scripts/lib/vi_emotes_ui.luau',
     'scripts/vi_emotes/ui/font_title.ttf',
     'scripts/vi_emotes/ui/font_label.ttf',
@@ -690,7 +701,7 @@ lines.append('    lightning and fireworks, plus the golden Timeless clock face w
 lines.append('    numerals and moving hands. Effects start, stop and pause with the emote,')
 lines.append('    keep their timeline when you switch between the standing and walking clip,')
 lines.append('    and are not spawned for synced NPCs.')
-lines.append('  - FX code: scripts/vi_emotes_fx.luau + scripts/lib/vi_emotes_fx_catalog.luau;')
+lines.append('  - FX code: scripts/lib/vi_emotes_fx.luau + scripts/lib/vi_emotes_fx_catalog.luau;')
 lines.append(f'    sprites: scripts/vi_emotes/fx/p_*.png ({len(fx_names)} 64x64 RGBA textures).')
 lines.append('')
 lines.append('CONTROLS IN THE WHEEL')
@@ -731,7 +742,7 @@ lines.append('        pages before the 32 KiB bridge limit is reached.')
 lines.append('  - scripts/lib/vi_emotes_rdr.luau: the 129 original entries are byte-for-byte')
 lines.append(f'    unchanged; {N_NEW} Fortnite entries are appended.')
 lines.append('  - NEW scripts/lib/vi_emotes_ui.luau      redesigned wheel, search, HUD toast/cards')
-lines.append('  - NEW scripts/vi_emotes_fx.luau          HUD visual effects renderer')
+lines.append('  - NEW scripts/lib/vi_emotes_fx.luau      HUD visual effects renderer')
 lines.append('  - NEW scripts/lib/vi_emotes_fx_catalog.luau  effect definitions for 115 emotes')
 lines.append(f'  - NEW scripts/vi_emotes/fx/p_*.png       {len(fx_names)} particle/effect sprites')
 lines.append('  - NEW scripts/vi_emotes/ui/font_title.ttf, font_label.ttf, font_small.ttf,')
@@ -865,7 +876,7 @@ non_fn_added = sorted(a for a in added if not a.startswith('scripts\\vi_emotes\\
 expect_fn = N_NEW * 3 + stats['intro'] + len(fx_names) + 4  # poses + icons + loop.wav + intro.wav + fx sprites + 3 fonts + OFL
 if len(added_fn) != expect_fn:
     errors.append(f'added asset count {len(added_fn)} expected {expect_fn}')
-expect_non_fn = sorted(['README-FORTNITE-ADDON.txt', r'scripts\vi_emotes_fx.luau', r'scripts\lib\vi_emotes_fx_catalog.luau', r'scripts\lib\vi_emotes_ui.luau'])
+expect_non_fn = sorted(['README-FORTNITE-ADDON.txt'] + [r.replace('/', '\\') for r in ADDON_FILES if r.endswith('.luau')])
 if non_fn_added != expect_non_fn:
     errors.append('unexpected added non-asset files: ' + repr(non_fn_added))
 print('CHANGED', changed)
@@ -887,17 +898,17 @@ HAVE_LUAU = os.path.isfile(LUAU_COMPILE) and os.path.isfile(LUAU_ANALYZE)
 if not HAVE_LUAU:
     print('NOTE: tools/luau/luau-compile.exe and luau-analyze.exe not found - skipping Luau compile/global checks')
 for rel in (['scripts/vi_emotes.luau', 'scripts/lib/vi_emotes_rdr.luau', 'scripts/lib/vi_emotes_ui.luau',
-             'scripts/lib/vi_emotes_fx_catalog.luau', 'scripts/vi_emotes_fx.luau'] if HAVE_LUAU else []):
+             'scripts/lib/vi_emotes_fx_catalog.luau', 'scripts/lib/vi_emotes_fx.luau'] if HAVE_LUAU else []):
     ok, msg = compile_ok(rel)
     if not ok: errors.append(f'luau-compile failed: {rel}: {msg[:300]}')
     gl = unknown_globals(rel)
-    allowed = ['vise'] if rel in ('scripts/vi_emotes.luau', 'scripts/vi_emotes_fx.luau', 'scripts/lib/vi_emotes_ui.luau') else []
+    allowed = ['vise'] if rel in ('scripts/vi_emotes.luau', 'scripts/lib/vi_emotes_fx.luau', 'scripts/lib/vi_emotes_ui.luau') else []
     if gl != allowed: errors.append(f'unexpected globals in {rel}: {gl}')
 main_size = os.path.getsize(sp)
 if main_size > 256 * 1024: errors.append(f'main script {main_size} exceeds VISE 256 KiB source limit')
 print('MAIN SCRIPT', main_size, 'bytes (limit 262144)')
 ui_size = os.path.getsize(os.path.join(BUILD, 'scripts', 'lib', 'vi_emotes_ui.luau'))
-print('UI MODULE', ui_size, 'bytes; FX', os.path.getsize(os.path.join(BUILD, 'scripts', 'vi_emotes_fx.luau')),
+print('UI MODULE', ui_size, 'bytes; FX', os.path.getsize(os.path.join(BUILD, 'scripts', 'lib', 'vi_emotes_fx.luau')),
       'bytes; FX catalog', os.path.getsize(os.path.join(BUILD, 'scripts', 'lib', 'vi_emotes_fx_catalog.luau')), 'bytes')
 
 if errors:
@@ -929,7 +940,7 @@ with zipfile.ZipFile(ZIP_OUT) as z:
     if bad: print('ZIP TEST FAILED', bad); sys.exit(1)
     for req in ['plugins/vi-emotes-pose.asi', 'plugins/vi-emotes-pose.ini',
                 'scripts/vi_emotes.luau', 'scripts/lib/vi_emotes_rdr.luau', 'scripts/lib/vi_emotes_ui.luau',
-                'scripts/vi_emotes_fx.luau', 'scripts/lib/vi_emotes_fx_catalog.luau',
+                'scripts/lib/vi_emotes_fx.luau', 'scripts/lib/vi_emotes_fx_catalog.luau',
                 'scripts/vi_emotes/ui/font_title.ttf', 'scripts/vi_emotes/ui/OFL-Barlow.txt',
                 'scripts/vi_emotes/fx/p_glow.png', 'README-FORTNITE-ADDON.txt',
                 f'scripts/vi_emotes/poses/{WANTED[0]}.vian', f'scripts/vi_emotes/poses/{WANTED[-1]}.vian',

@@ -1,33 +1,38 @@
-v0.3.4 — 2026-12-22 (prerelease)
+v0.3.4 — 2026-12-22 (release)
 
-Fixes the v0.3.3 build (which did not load in game) and adds the source-timed visual
-effects for the emotes that have them.
+It works now. This release is the hotfix 2 build (`v0.3.4-hotfix2.zip`); the older
+`v0.3.4.zip` that did not load has been removed from the release.
+
+Confirmed in vise.log from the running game:
+  [VI Emotes] 1047 emotes in 131 wheel pages
+  [VI Emotes] ready: hold B (or DPAD_LEFT) for the emote wheel, Y for NPC sync
+  [VI FX] ready: source-timed effects for 2 emotes (Advanced Math glyphs, Grand Salute)
 
 Changelog
-- FIXED: v0.3.3 did not work at all in game — the main script (vi_emotes.luau) declared
-  more top-level locals than Luau's per-chunk limit allows, so the script failed to
-  compile and never started. The requires are now folded into one table: the chunk is
-  back under the limit (197 locals, was 202).
-- FIXED: two emote labels were written as Lua decimal escapes ("clich\195\169"), which
-  render as mojibake — they are now proper UTF-8 ("cliché", "Pelé’s Air Punch").
-- FIXED: walk clips for the 24 Fortnite emotes that had none were added; officechariot
-  and musicboxmannequin have no walk clip upstream and are now marked non-walking
-  (156 walking emotes instead of 158 that could not walk).
-- NEW: visual effects for the emotes that have them, played from the emote's own baked
-  timeline (scripts/vi_emotes_fx.luau + lib/vi_emotes_fx_catalog.luau +
-  lib/vi_emotes_fx_clock.luau + scripts/vi_emotes/fx/*.png):
-  · Advanced Math — the +/-/x/÷/=/dot glyph sprites fly out of the hands and fade,
-    timed to the animation (source emitter samples, not a copy of a generic burst).
-  · Grand Salute — the root flash at 6.3 s of the emote.
-  · FX badge in the wheel and locker for every emote that has effects.
+- FIXED: "vi_emotes.luau:31: require() module exceeds source size limit" — the 1,047-entry
+  emote table was one 285 KB file, over VISE's 256 KiB require() limit. Split into
+  vi_emotes_rdr_1/2/3.luau (73 / 92 / 119 KB); vi_emotes_rdr.luau joins them. Same 1,047
+  entries, same order.
+- FIXED: "visual effects module not loaded: require() rejected invalid or missing module" —
+  vi_emotes_fx.luau sat in scripts/ as a top-level script, so the main script could not
+  require it by name. It now lives in scripts/lib/vi_emotes_fx.luau.
+- FIXED: the icon atlas table was also split (vi_emotes_icons_1/2/3.luau, ~40 KB each).
+- NEW: "Visual effects (FX)" on/off toggle in the VISE menu (VI Emotes). Off = no effect
+  sprites at all: the effects module clears its state and stops drawing/probing.
 - NEW: 1,047 emotes (129 original + 918 Fortnite), 131 wheel pages, full icon atlas
   (5 sheets, 1,276 regions), page titles, greatest-hits first page.
-- NEW: locker browse panel (2x4 grid) + favourites (F / pad X), search across all
-  1,047 emotes, HUD status cards.
+- NEW: locker browse panel (2x4 grid) + favourites (F / pad X), search across all 1,047
+  emotes, HUD status cards.
+- NEW: source-timed visual effects for the emotes that have them (Advanced Math glyphs,
+  Grand Salute flash), timed from the emote's own baked timeline. FX badge in the wheel
+  and locker.
+- FIXED: two emote labels were Lua decimal escapes (mojibake) — now proper UTF-8.
+- FIXED: 24 missing walk clips added; officechariot and musicboxmannequin have no walk
+  clip upstream and are now non-walking (156 walking emotes).
+- Settings version 14.
 
 Known bugs
-- Grand Salute's firework burst is not ported yet (upstream disabled the invented
-  fallback): the emote plays, the burst itself does not draw.
+- Grand Salute's firework burst is not ported yet (the emote plays, the burst does not draw).
 - Visual effects are drawn as HUD sprites (billboards), not 3D meshes.
 
 In work

@@ -38,7 +38,7 @@ local REQ = {}
 do
     local ok, mod = pcall(require, "vi_emotes_fx")
     if not ok then
-        vise.log("[VI Emotes] visual effects module not loaded")
+        vise.log("[VI Emotes] visual effects module not loaded: " .. tostring(mod))
     end
     REQ.fx = mod
     REQ.list_ok, REQ.list = pcall(require, "vi_emotes_list")
@@ -57,7 +57,7 @@ local UI_DIR = "vi_emotes/ui/"
 local RDR_DIR = "vi_emotes/rdr/"
 local FN_DIR = "vi_emotes/fortnite/"
 local MUSIC_DIR = "vi_emotes/music/"
-local SETTINGS_VERSION = 13
+local SETTINGS_VERSION = 14
 local MUSIC_GAIN = 0.55       -- overall music level (the menu volume multiplies this)
 local WALK_SPEED = 1.4        -- metres a second of GTA's walk (move rate 1)
 local DEFAULT_DANCE = 0xAF92DD46 -- stand_dance_techno_high: stand-in when there is no body animation
@@ -173,6 +173,12 @@ local function load_settings()
         if version < 13 then
             -- version 13: source-timed visual effects (Advanced Math glyphs, Grand Salute)
             settings.fx = true
+        end
+        if version < 14 then
+            -- version 14: effects can be switched off in the VISE menu (Visual effects (FX))
+            if type(settings.fx) ~= "boolean" then
+                settings.fx = true
+            end
         end
     end
     if pad_is_rs(settings.pad_button) then
@@ -498,6 +504,12 @@ vx.UIX.attach({
     end,
     sound = ui_sound,
 })
+
+-- Tell the effects module (lib/vi_emotes_fx.luau) whether effects are on. It listens for this
+-- event and gates its tick + HUD draw on it, so the setting can be switched off at runtime.
+local function fx_sync()
+    pcall(vise.events.emit, "vi_emotes:pose", { cmd = "fx", on = if settings.fx then "1" else "0" })
+end
 
 -- ---------------------------------------------------------------------------
 -- Natives (script tick only)
@@ -2507,6 +2519,11 @@ if MenuBridge then
             settings.use_pose = on
             save_settings()
         end)
+        main_page:add_toggle("fx", "Visual effects (FX)", "Timed effect sprites for emotes that have them (Advanced Math glyphs, Grand Salute flash). Off: no effects at all.", settings.fx, function(on)
+            settings.fx = on
+            save_settings()
+            fx_sync()
+        end)
         main_page:add_toggle("party_auto", "Auto-join party mode", "Nearby NPCs automatically join when you dance without pressing Y.", settings.party_auto, function(on)
             settings.party_auto = on
             save_settings()
@@ -3498,4 +3515,5 @@ vise.on_unload(function(reason: string)
     end
 end)
 
+fx_sync()
 vise.log(TAG .. `ready: hold {settings.wheel_key} (or {settings.pad_button}) for the emote wheel, {settings.sync_key} for NPC sync`)

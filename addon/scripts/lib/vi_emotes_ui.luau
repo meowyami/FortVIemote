@@ -6,11 +6,16 @@
 -- Search: press A-Z or / in the wheel to start typing; TAB pins the wheel open and toggles
 -- the search focus; UP / DOWN pick a result; ENTER plays it; ESC clears the query or closes
 -- the wheel. Matching is diacritic- and apostrophe-folded with multi-term AND.
-
-local FX = require("vi_emotes_fx_catalog")
+--
+-- Audio & mouse: the VISE menu window drawn by M.draw_menu (vise.ui.on_menu) has a real
+-- mouse-draggable emote volume slider (0.25..2.0, settings.music_volume; never game volume),
+-- clickable page / emote / sync / reset / wheel buttons. Render callbacks only queue actions;
+-- the main script tick drains M.take() and mutates settings / natives there. In the wheel,
+-- VISE has no cursor-position API, so mouse buttons navigate: LMB play/pick, MMB next slot,
+-- RMB close, MOUSE4/5 page; the mouse wheel pages (Shift+wheel cycles slots, Alt+wheel
+-- changes the emote volume).
 
 local UI_DIR = "vi_emotes/ui/"
-local FX_DIR = "vi_emotes/fx/"
 local FONT_TITLE = UI_DIR .. "font_title.ttf"
 local FONT_LABEL = UI_DIR .. "font_label.ttf"
 local FONT_SMALL = UI_DIR .. "font_small.ttf"
@@ -19,17 +24,37 @@ local TWO_PI = math.pi * 2
 local MAX_QUERY = 36
 local BLINK_PERIOD = 1.1
 
+-- Icon atlas (vi_emotes_icons.luau): every emote icon lives in five 2112px sheets, one 128px
+-- tile per emote. Falls back to the per-emote icon.png when an id is not in the atlas.
+local has_atlas, ATLAS = pcall(require, "vi_emotes_icons")
+if not has_atlas or type(ATLAS) ~= "table" or type(ATLAS.icons) ~= "table" then
+    ATLAS = nil
+end
+local function atlas_region(id: string)
+    if not ATLAS then
+        return nil
+    end
+    local r = ATLAS.icons[id]
+    return if type(r) == "table" then r else nil
+end
+
 -- ---------------------------------------------------------------------------
 -- Palette
 -- ---------------------------------------------------------------------------
 
-local C_CYAN = { 0.35, 0.92, 1.0 }
-local C_GOLD = { 1.0, 0.84, 0.42 }
-local C_ORANGE = { 1.0, 0.52, 0.2 }
+local C_CORAL = { 1.0, 0.42, 0.36 }   -- GTA VI sun-bleached coral (primary accent)
+local C_GOLD = { 1.0, 0.84, 0.42 }    -- palm gold (traversal / highlights)
+local C_ORANGE = { 1.0, 0.52, 0.2 }   -- prop orange
 local C_WHITE = { 1.0, 1.0, 1.0 }
 local C_TEXT = { 0.88, 0.91, 0.98 }
 local C_MUTED = { 0.62, 0.68, 0.80 }
 local C_INK = { 0.04, 0.055, 0.10 }
+
+-- GTA VI palette: sun-bleached coral, palm gold, ocean teal and sand on ink
+local C_PALM = { 1.0, 0.84, 0.42 }
+local C_TEAL = { 0.35, 0.92, 1.0 }
+local C_SAND = { 0.96, 0.92, 0.84 }
+local C_NIGHT = { 0.055, 0.07, 0.11 }
 
 local LETTERS = { "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z" }
 local DIGITS = { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" }
@@ -50,6 +75,19 @@ local results_n = 0
 local corpus = nil
 local corpus_ref = nil
 local corpus_n = -1
+local favs = {}        -- emote id -> true (persisted through M.take())
+local locker_open = false -- the locker panel is open beside the wheel
+local locker_page = 1  -- locker browse page (1-based)
+local locker_slot = 1  -- locker highlighted slot (1..LOCKER_SLOTS)
+local locker_mode = "page" -- "page" | "fav"
+local LOCKER_SLOTS = 8
+
+-- Actions queued by the render-thread callbacks (M.draw_menu / on_menu) and drained by the
+-- main script tick through M.take(). Volume is coalesced to the latest value per tick.
+local pending = {}
+local pending_volume = nil
+local menu_seen_vol = nil
+local menu_vol_preview = nil
 
 local function get_ui()
     return deps.get_ui()
@@ -63,6 +101,27 @@ local function sound(name)
     if deps and deps.sound then
         pcall(deps.sound, name)
     end
+end
+
+local function queue(action)
+    if type(action) == "table" then
+        table.insert(pending, action)
+    end
+end
+
+local function queue_volume(value)
+    if type(value) == "number" and value == value then
+        pending_volume = math.floor(math.clamp(value, 0.25, 2.0) * 100 + 0.5) / 100
+    end
+end
+
+local function adjust_volume(delta)
+    local st = get_settings()
+    local cur = pending_volume
+    if cur == nil then
+        cur = if st and type(st.music_volume) == "number" then st.music_volume else 1.0
+    end
+    queue_volume(cur + delta)
 end
 
 local function down(name)
@@ -456,6 +515,109 @@ local function move_slot(delta)
 end
 
 -- ---------------------------------------------------------------------------
+-- Favourites + locker helpers
+-- ---------------------------------------------------------------------------
+
+local function emote_id(emote)
+    if type(emote) ~= "table" then
+        return nil
+    end
+    local id = emote.id or emote.pose or emote.label
+    if id == nil then
+        return nil
+    end
+    return tostring(id)
+end
+
+local function is_fav(emote)
+    local id = emote_id(emote)
+    return id ~= nil and favs[id] == true
+end
+
+-- Keep the locker cursor inside the current list (pages shrink/grow when favourites change
+-- or the filter switches between ALL and FAVOURITES).
+local function locker_clamp()
+    local n = #locker_source()
+    local pages_n = math.max(1, math.ceil(n / LOCKER_SLOTS))
+    if locker_page > pages_n then
+        locker_page = pages_n
+    end
+    if locker_page < 1 then
+        locker_page = 1
+    end
+    local start_i = (locker_page - 1) * LOCKER_SLOTS + 1
+    local last_i = math.min(start_i + LOCKER_SLOTS - 1, n)
+    if locker_slot < 1 then
+        locker_slot = 1
+    end
+    if locker_slot > (last_i - start_i + 1) then
+        locker_slot = math.max(1, last_i - start_i + 1)
+    end
+end
+
+local function toggle_fav(emote)
+    local id = emote_id(emote)
+    if not id then
+        return
+    end
+    if favs[id] then
+        favs[id] = nil
+    else
+        favs[id] = true
+    end
+    sound("nav")
+    locker_clamp()
+    queue({ kind = "fav", id = id, on = favs[id] == true })
+end
+
+local function all_emotes()
+    if deps and deps.get_all then
+        return deps.get_all() or {}
+    end
+    return {}
+end
+
+local function fav_list()
+    local out = {}
+    for _, e in ipairs(all_emotes()) do
+        if is_fav(e) then
+            out[#out + 1] = e
+        end
+    end
+    return out
+end
+
+local function locker_source()
+    if locker_mode == "fav" then
+        return fav_list()
+    end
+    return all_emotes()
+end
+
+local function locker_pages_n()
+    local n = #locker_source()
+    return math.max(1, math.ceil(n / LOCKER_SLOTS))
+end
+
+local function locker_list()
+    local src = locker_source()
+    local p = math.clamp(locker_page, 1, math.max(1, math.ceil(#src / LOCKER_SLOTS)))
+    local out = {}
+    for i = 1, LOCKER_SLOTS do
+        local e = src[(p - 1) * LOCKER_SLOTS + i]
+        if e then
+            out[i] = e
+        end
+    end
+    return out, p
+end
+
+local function locker_emote()
+    local list = locker_list()
+    return list[locker_slot]
+end
+
+-- ---------------------------------------------------------------------------
 -- Public API
 -- ---------------------------------------------------------------------------
 
@@ -470,6 +632,27 @@ function M.attach(d)
     corpus = nil
     corpus_ref = nil
     corpus_n = -1
+    pending = {}
+    pending_volume = nil
+    menu_seen_vol = nil
+    menu_vol_preview = nil
+    locker_open = false
+    locker_page = 1
+    locker_slot = 1
+    locker_mode = "page"
+    favs = {}
+    local st = d and d.get_settings and d.get_settings()
+    if type(st) == "table" and type(st.favourites) == "table" then
+        for _, id in ipairs(st.favourites) do
+            if type(id) == "string" and id ~= "" then
+                favs[id] = true
+            end
+        end
+    end
+    -- The F4 / Insert menu window: real mouse cursor, slider and clickable buttons.
+    if type(vise) == "table" and type(vise.ui) == "table" and vise.ui.on_menu then
+        pcall(vise.ui.on_menu, M.draw_menu)
+    end
 end
 
 function M.opened()
@@ -479,6 +662,10 @@ function M.opened()
     blink = 0.0
     rpages = {}
     results_n = 0
+    locker_open = false
+    locker_page = 1
+    locker_slot = 1
+    locker_mode = "page"
     local u = get_ui()
     local pages_ = deps.get_pages()
     local pc = if pages_ then #pages_ else 0
@@ -498,6 +685,7 @@ function M.closed()
     pinned = false
     rpages = {}
     results_n = 0
+    locker_open = false
 end
 
 function M.tick(step)
@@ -519,8 +707,39 @@ function M.is_pinned(): boolean
     return pinned
 end
 
+function M.pin()
+    pinned = true
+end
+
 function M.is_searching(): boolean
     return #query > 0
+end
+
+-- Queued render-thread actions (menu clicks) drained by the main script tick.
+function M.take()
+    local out = nil
+    if #pending > 0 then
+        out = {}
+        for i = 1, #pending do
+            out[i] = pending[i]
+        end
+        pending = {}
+    end
+    if pending_volume ~= nil then
+        if out == nil then
+            out = {}
+        end
+        out[#out + 1] = { kind = "volume", value = pending_volume }
+        pending_volume = nil
+    end
+    return out
+end
+
+function M.step_slot(delta: number)
+    if type(delta) ~= "number" or delta == 0 then
+        return
+    end
+    move_slot(delta)
 end
 
 function M.page(n)
@@ -554,6 +773,52 @@ function M.selected(page: number, slot: number?)
     return if list then list[slot] else nil
 end
 
+function M.favourite(emote)
+    if not emote then
+        return false
+    end
+    return is_fav(emote)
+end
+
+function M.fav_ids()
+    local out = {}
+    for _, e in ipairs(fav_list()) do
+        local id = emote_id(e)
+        if id then
+            out[#out + 1] = id
+        end
+    end
+    return out
+end
+
+function M.locker_is_open(): boolean
+    return locker_open
+end
+
+-- Called from the pose plugin's wheel event (mouse notches), so the locker can page with
+-- the mouse wheel exactly like the wheel does.
+function M.locker_scroll(delta: number)
+    if not locker_open or type(delta) ~= "number" or delta == 0 then
+        return
+    end
+    if delta < 0 then
+        locker_page = math.min(locker_pages_n(), locker_page + 1)
+    else
+        locker_page = math.max(1, locker_page - 1)
+    end
+    locker_slot = 1
+    locker_clamp()
+    sound("nav")
+end
+
+function M.toggle_locker()
+    locker_open = not locker_open
+    locker_page = 1
+    locker_slot = 1
+    locker_mode = "page"
+    sound("nav")
+end
+
 function M.input()
     if not deps then
         return nil
@@ -564,6 +829,33 @@ function M.input()
         return nil
     end
     local shift = down("SHIFT") or down("LSHIFT") or down("RSHIFT")
+
+    -- Locker panel input (right side): while open, the left stick / MMB move its cursor,
+    -- LMB plays the highlighted locker emote and F (pad X) favourites it.
+    if locker_open then
+        -- Locker panel: LMB plays the highlighted locker emote, F (pad X) favourites it.
+        -- Everything else (paging, slot moves) falls through to the wheel's own controls.
+        if pressed("LMB") then
+            local e = locker_emote()
+            if e then
+                return "play", e
+            end
+        end
+        if pressed("F") or pad_hit("X") then
+            local e = locker_emote()
+            if e then
+                toggle_fav(e)
+            end
+            return
+        end
+    end
+
+    if st.wheel_key ~= "MOUSE4" and pressed("MOUSE4") then
+        queue({ kind = "page", delta = -1 })
+    end
+    if st.wheel_key ~= "MOUSE5" and pressed("MOUSE5") then
+        queue({ kind = "page", delta = 1 })
+    end
 
     -- TAB toggles typing focus; focusing pins the wheel open
     if pressed("TAB") then
@@ -578,6 +870,71 @@ function M.input()
     end
 
     if not focused then
+        -- Mouse navigation: LMB plays the highlighted emote (or highlights slot 1),
+        -- MMB cycles the slots (Shift+MMB backwards). MMB as wheel key is ignored.
+        if pressed("LMB") then
+            local list = M.page(u.page)
+            if list and #list > 0 then
+                local cur = u.slot
+                if cur and cur >= 1 and cur <= #list then
+                    return "play", list[cur]
+                end
+                u.slot = 1
+                sound("nav")
+            end
+            return nil
+        end
+        -- RMB cycles slots backwards (RMB closes only when nothing is selected)
+        if pressed("RMB") then
+            local list = M.page(u.page)
+            if list and #list > 0 then
+                move_slot(-1)
+                return nil
+            end
+            return "close"
+        end
+        if st.wheel_key ~= "MMB" and pressed("MMB") then
+            if locker_open then
+                locker_slot = (locker_slot % LOCKER_SLOTS) + 1
+                locker_clamp()
+                sound("nav")
+            else
+                move_slot(if shift then -1 else 1)
+            end
+            return nil
+        end
+        if pressed("UP") or pressed("LEFT") then
+            move_slot(-1)
+            return nil
+        elseif pressed("DOWN") or pressed("RIGHT") then
+            move_slot(1)
+            return nil
+        elseif st.wheel_key ~= "MINUS" and pressed("MINUS") then
+            adjust_volume(-0.05)
+            return nil
+        elseif st.wheel_key ~= "EQUALS" and pressed("EQUALS") then
+            adjust_volume(0.05)
+            return nil
+        end
+        if st.wheel_key ~= "F" and pressed("F") then
+            local emote = M.selected(u.page, u.slot)
+            if emote then
+                toggle_fav(emote)
+            end
+            return nil
+        end
+        if st.pad_button ~= "X" and pad_hit("X") then
+            local emote = M.selected(u.page, u.slot)
+            if emote then
+                toggle_fav(emote)
+            end
+            return nil
+        end
+        if st.pad_button ~= "Y" and pad_hit("Y") then
+            locker_open = not locker_open
+            sound("nav")
+            return nil
+        end
         if pinned then
             if st.pad_button ~= "A" and pad_hit("A") then
                 local emote = M.selected(u.page, u.slot)
@@ -622,6 +979,20 @@ function M.input()
     end
 
     -- focused: text editing and result selection
+    if pressed("F") and st.wheel_key ~= "F" then
+        local emote = M.selected(u.page, u.slot)
+        if emote then
+            toggle_fav(emote)
+        end
+        return nil
+    end
+    if st.pad_button ~= "X" and pad_hit("X") then
+        local emote = M.selected(u.page, u.slot)
+        if emote then
+            toggle_fav(emote)
+        end
+        return nil
+    end
     if st.pad_button ~= "A" and pad_hit("A") then
         local emote = M.selected(u.page, u.slot)
         if emote then
@@ -714,6 +1085,9 @@ end
 
 local function meta_for(emote)
     local word
+    if is_fav(emote) then
+        return "FAVOURITE", C_CORAL
+    end
     if emote.kind == "scenario" then
         word = "DANCE"
     elseif emote.is_experimental then
@@ -722,9 +1096,6 @@ local function meta_for(emote)
         word = "TRAVERSAL"
     else
         word = "EMOTE"
-    end
-    if emote.id and FX[emote.id] then
-        return "FX " .. word, C_CYAN
     end
     if emote.is_experimental then
         return word, C_ORANGE
@@ -766,6 +1137,116 @@ local function draw_hub_text(cx, cy, k, title_lines, title_col, meta_text, meta_
     end
 end
 
+-- Draws one emote icon (atlas tile when available, else the per-emote icon.png, else the
+-- first letter). Returns true when a picture was drawn.
+local function draw_emote_icon(emote, cx, cy, size, alpha)
+    local region = atlas_region(tostring(emote.id or ""))
+    if region and vise.ui.push_clip_rect and vise.ui.pop_clip_rect then
+        local scale = size / (ATLAS.tile or 128)
+        local x = cx - size * 0.5
+        local y = cy - size * 0.5
+        vise.ui.push_clip_rect(x, y, size, size)
+        local okd, drawn = pcall(vise.ui.draw_image, region[1], x - region[2] * scale, y - region[3] * scale,
+            region[4] * scale, region[5] * scale, 1, 1, 1, alpha)
+        vise.ui.pop_clip_rect()
+        if okd and drawn == true then
+            return true
+        end
+    end
+    if emote.icon then
+        local okd, r = pcall(vise.ui.draw_image, emote.icon, cx - size * 0.5, cy - size * 0.5, size, size, 1, 1, 1, alpha)
+        return okd and r == true
+    end
+    return false
+end
+
+-- ---------------------------------------------------------------------------
+-- Locker panel (Fortnite-locker style, right of the wheel)
+-- Shows every emote in the mod in a 2-column grid with icon, label and the
+-- same EXP / W / FAV badges the wheel uses. LMB plays, F (pad X) favourites.
+-- ---------------------------------------------------------------------------
+
+local function draw_locker(vw, vh, k)
+    local panel_w = math.min(vw * 0.40, 760 * k)
+    local panel_h = math.min(vh * 0.72, 860 * k)
+    local px = vw - panel_w - 34 * k
+    local py = (vh - panel_h) * 0.5
+    local list, lpage = locker_list()
+    local total = #locker_source()
+    local pages_n = locker_pages_n()
+    local cols, rows = 2, 4
+    local gap = 12 * k
+    local head_h = 92 * k
+    local foot_h = 48 * k
+    local cell_w = (panel_w - 44 * k - gap * (cols - 1)) / cols
+    local cell_h = (panel_h - head_h - foot_h - 36 * k - gap * (rows - 1)) / rows
+
+    -- panel body + GTA VI sun-band header
+    vise.ui.draw_rect(px, py, panel_w, panel_h, 0.045, 0.05, 0.085, 0.94, 20 * k)
+    vise.ui.draw_rect_outline(px, py, panel_w, panel_h, C_CORAL[1], C_CORAL[2], C_CORAL[3], 0.55, 20 * k, 1.6 * k)
+    vise.ui.draw_rect(px, py, panel_w, head_h, 0.14, 0.07, 0.09, 0.92, 20 * k)
+    vise.ui.draw_rect(px, py + head_h - 10 * k, panel_w, 10 * k, 0.14, 0.07, 0.09, 0.0, 0)
+    vise.ui.draw_rect(px + 20 * k, py + 18 * k, 5 * k, 30 * k, C_CORAL[1], C_CORAL[2], C_CORAL[3], 1.0, 2.5 * k)
+    local f_title = font("title", 30 * k)
+    vise.ui.draw_text(px + 36 * k, py + 16 * k, "LOCKER", 1, 1, 1, 0.98, f_title)
+    local f_small = font("small", 14 * k)
+    local f_chip = font("label", 12 * k)
+    vise.ui.draw_text(px + 36 * k, py + 54 * k, `{total} EMOTES  /  PAGE {lpage} / {pages_n}`, 0.86, 0.80, 0.76, 0.92, f_small)
+
+    -- page chips
+    local chip = if locker_mode == "fav" then "FAVOURITES" else "ALL EMOTES"
+    local cw, chh = measure(chip, f_chip)
+    vise.ui.draw_rect(px + panel_w - 30 * k - (cw + 20 * k), py + 30 * k, cw + 20 * k, chh + 10 * k, 0.06, 0.06, 0.10, 0.95, (chh + 10 * k) * 0.5)
+    vise.ui.draw_rect_outline(px + panel_w - 30 * k - (cw + 20 * k), py + 30 * k, cw + 20 * k, chh + 10 * k, C_PALM[1], C_PALM[2], C_PALM[3], 0.80, (chh + 10 * k) * 0.5, 1.0 * k)
+    vise.ui.draw_text(px + panel_w - 30 * k - (cw + 10 * k), py + 30 * k + 5 * k, chip, C_PALM[1], C_PALM[2], C_PALM[3], 0.98, f_chip)
+
+    -- grid
+    local f_name = font("label", 14 * k)
+    local f_badge = font("label", 10 * k)
+    for i = 1, LOCKER_SLOTS do
+        local emote = list[i]
+        local col = (i - 1) % cols
+        local row = math.floor((i - 1) / cols)
+        local cx0 = px + 22 * k + col * (cell_w + gap)
+        local cy0 = py + head_h + 14 * k + row * (cell_h + gap)
+        local sel = locker_slot == i and emote ~= nil
+        vise.ui.draw_rect(cx0, cy0, cell_w, cell_h, 0.06, 0.07, 0.115, 0.92, 12 * k)
+        if sel then
+            vise.ui.draw_rect_outline(cx0, cy0, cell_w, cell_h, C_PALM[1], C_PALM[2], C_PALM[3], 0.95, 12 * k, 2.2 * k)
+        else
+            vise.ui.draw_rect_outline(cx0, cy0, cell_w, cell_h, 1, 1, 1, 0.09, 12 * k, 1.0 * k)
+        end
+        if emote then
+            local isz = math.min(cell_h - 44 * k, 64 * k)
+            local ix = cx0 + (cell_w - isz) * 0.5
+            local iy = cy0 + 8 * k
+            local drawn = draw_emote_icon(emote, ix + isz * 0.5, iy + isz * 0.5, isz, 0.95)
+            if not drawn then
+                local ch = string.upper(string.sub(tostring(emote.label or "?"), 1, 1))
+                local fi = font("title", isz * 0.55)
+                local tw, th = measure(ch, fi)
+                vise.ui.draw_text(cx0 + (cell_w - tw) * 0.5, iy + (isz - th) * 0.5, ch, 0.92, 0.96, 1.0, 0.95, fi)
+            end
+            local label = fit(string.upper(tostring(emote.label or "")), f_name, cell_w - 20 * k)
+            local lw, lh = measure(label, f_name)
+            vise.ui.draw_text(cx0 + (cell_w - lw) * 0.5, cy0 + cell_h - lh - 10 * k, label, 0.92, 0.94, 0.98, 0.96, f_name)
+            if is_fav(emote) then
+                local bw, bh = measure("FAV", f_badge)
+                vise.ui.draw_rect(cx0 + 8 * k, cy0 + 8 * k, bw + 12 * k, bh + 6 * k, C_CORAL[1], C_CORAL[2], C_CORAL[3], 0.95, (bh + 6 * k) * 0.5)
+                vise.ui.draw_text(cx0 + 14 * k, cy0 + 11 * k, "FAV", 0.10, 0.03, 0.03, 1, f_badge)
+            end
+            local num = tostring(i)
+            local nw, nh = measure(num, f_badge)
+            vise.ui.draw_text(cx0 + cell_w - nw - 8 * k, cy0 + 8 * k, num, 0.70, 0.74, 0.84, 0.80, f_badge)
+        end
+    end
+
+    -- footer hints
+    local fy = py + panel_h - foot_h + 12 * k
+    local f_hint = font("small", 14 * k)
+    vise.ui.draw_text(px + 24 * k, fy, "LMB PLAY  /  F FAVOURITE  /  MOUSE4-5 PAGE  /  Y CLOSE LOCKER", 0.74, 0.78, 0.88, 0.92, f_hint)
+end
+
 -- ---------------------------------------------------------------------------
 -- Wheel drawing
 -- ---------------------------------------------------------------------------
@@ -779,8 +1260,8 @@ function M.draw_wheel(vw, vh)
     local pages_ = deps.get_pages() or {}
     local all = deps.get_all() or {}
     local k = math.min(vh / 1080.0, vw / 1500.0)
-    local size = math.min(vw * 0.62, vh * 0.60)
-    local cx, cy = vw * 0.5, vh * 0.5
+    local size = math.min(vw * 0.56, vh * 0.58)
+    local cx, cy = vw * 0.30, vh * 0.50
     local x0, y0 = cx - size * 0.5, cy - size * 0.5
     local searching = #query > 0
     local list = M.page(u.page)
@@ -789,11 +1270,18 @@ function M.draw_wheel(vw, vh)
     local rcount = M.page_count()
     local on_pages = if #all > 0 then #all else pages_n
 
-    -- dim + ambient glow + wheel body
-    vise.ui.draw_rect(0, 0, vw, vh, 0.015, 0.02, 0.045, 0.62)
+    -- GTA VI night backdrop: ink wash, coral horizon and a palm-gold halo behind the wheel
+    vise.ui.draw_rect(0, 0, vw, vh, 0.03, 0.035, 0.06, 0.74)
+    vise.ui.draw_rect(0, vh * 0.58, vw, vh * 0.42, 0.16, 0.08, 0.10, 0.30)
+    vise.ui.draw_rect(0, vh * 0.78, vw, vh * 0.22, 0.26, 0.11, 0.10, 0.26)
     local gs = size * 1.56
-    vise.ui.draw_image(FX_DIR .. "p_glow.png", cx - gs * 0.5, cy - gs * 0.5, gs, gs, C_CYAN[1], C_CYAN[2], C_CYAN[3], 0.42)
-    vise.ui.draw_rect(cx - size * 0.51, cy - size * 0.51, size * 1.02, size * 1.02, 0.028, 0.036, 0.07, 0.90, size * 0.51)
+    vise.ui.draw_image(UI_DIR .. "glow.png", cx - gs * 0.5, cy - gs * 0.5, gs, gs, C_PALM[1], C_PALM[2], C_PALM[3], 0.30)
+    -- extra halo behind the locker so the panel reads as a separate deck when it is open
+    if locker_open then
+        local ls = math.min(vw * 0.40, 760 * k) * 1.25
+        vise.ui.draw_image(UI_DIR .. "glow.png", vw - ls * 0.86, vh * 0.5 - ls * 0.5, ls, ls, C_CORAL[1], C_CORAL[2], C_CORAL[3], 0.14)
+    end
+    vise.ui.draw_rect(cx - size * 0.51, cy - size * 0.51, size * 1.02, size * 1.02, 0.045, 0.05, 0.085, 0.92, size * 0.51)
     local drew_base = vise.ui.draw_image(UI_DIR .. "wheel_base.png", x0, y0, size, size, 1, 1, 1, 0.96)
     if not drew_base then
         vise.ui.draw_rect(x0, y0, size, size, 0.05, 0.065, 0.12, 0.94, size * 0.5)
@@ -821,22 +1309,18 @@ function M.draw_wheel(vw, vh)
 
             if sel then
                 local gl = ts * 2.3
-                vise.ui.draw_image(FX_DIR .. "p_glow.png", tx - gl * 0.5, ty - gl * 0.5, gl, gl, C_CYAN[1], C_CYAN[2], C_CYAN[3], 0.38)
+                vise.ui.draw_image(UI_DIR .. "glow.png", tx - gl * 0.5, ty - gl * 0.5, gl, gl, C_CORAL[1], C_CORAL[2], C_CORAL[3], 0.38)
             end
             vise.ui.draw_rect(tx - hs, ty - hs, ts, ts, 0.055, 0.07, 0.125, 0.90, ts * 0.26)
             if sel then
-                vise.ui.draw_rect_outline(tx - hs, ty - hs, ts, ts, C_CYAN[1], C_CYAN[2], C_CYAN[3], 0.95, ts * 0.26, 2.2 * k)
+                vise.ui.draw_rect_outline(tx - hs, ty - hs, ts, ts, C_CORAL[1], C_CORAL[2], C_CORAL[3], 0.95, ts * 0.26, 2.2 * k)
             else
                 vise.ui.draw_rect_outline(tx - hs, ty - hs, ts, ts, 1, 1, 1, 0.10, ts * 0.26, 1.0 * k)
             end
 
             local icon_s = ts * 0.74
             local alpha = if sel then 1.0 else 0.84
-            local drawn = false
-            if emote.icon then
-                local okd, r = pcall(vise.ui.draw_image, emote.icon, tx - icon_s * 0.5, ty - icon_s * 0.5, icon_s, icon_s, 1, 1, 1, alpha)
-                drawn = okd and r == true
-            end
+            local drawn = draw_emote_icon(emote, tx, ty, icon_s, alpha)
             if not drawn then
                 local ch = string.upper(string.sub(tostring(emote.label or "?"), 1, 1))
                 local fi = font("title", ts * 0.44)
@@ -850,19 +1334,22 @@ function M.draw_wheel(vw, vh)
             local pw, ph = sw + 12 * k, sh + 5 * k
             local px, py = tx - hs - 4 * k, ty - hs - 4 * k
             vise.ui.draw_rect(px, py, pw, ph, 0.02, 0.028, 0.055, 0.96, ph * 0.5)
-            vise.ui.draw_rect_outline(px, py, pw, ph, C_CYAN[1], C_CYAN[2], C_CYAN[3], if sel then 0.9 else 0.35, ph * 0.5, 1.2 * k)
+            vise.ui.draw_rect_outline(px, py, pw, ph, C_CORAL[1], C_CORAL[2], C_CORAL[3], if sel then 0.9 else 0.35, ph * 0.5, 1.2 * k)
             vise.ui.draw_text(px + 6 * k, py + (ph - sh) * 0.5, sn, 0.92, 0.96, 1.0, 1, f_slot)
 
-            -- badges above the tile, right-aligned: EXP (orange), W (gold), FX (cyan)
+            -- badges above the tile, right-aligned: EXP (orange), W (gold), FAV (coral)
             local badges = {}
+            if is_fav(emote) then
+                badges[#badges + 1] = { "FAV", C_CORAL, { 0.10, 0.03, 0.03 } }
+            end
+            if emote.fx then
+                badges[#badges + 1] = { "FX", C_TEAL, { 0.02, 0.06, 0.08 } }
+            end
             if emote.is_experimental then
                 badges[#badges + 1] = { "EXP", C_ORANGE, { 0.07, 0.04, 0.02 } }
             end
             if emote.walk then
                 badges[#badges + 1] = { "W", C_GOLD, { 0.08, 0.06, 0.02 } }
-            end
-            if emote.id and FX[emote.id] then
-                badges[#badges + 1] = { "FX", C_CYAN, { 0.02, 0.05, 0.09 } }
             end
             if #badges > 0 then
                 local bx = tx + hs
@@ -890,7 +1377,7 @@ function M.draw_wheel(vw, vh)
             vise.ui.draw_text(lx + 1.5 * k, ly + 1.5 * k, shown, 0, 0, 0, 0.7, f_tile)
             if sel then
                 vise.ui.draw_text(lx, ly, shown, 0.72, 0.97, 1.0, 1, f_tile)
-                vise.ui.draw_rect(tx - lw * 0.16, ly + lh + 2 * k, lw * 0.32, 2 * k, C_CYAN[1], C_CYAN[2], C_CYAN[3], 0.9, k)
+                vise.ui.draw_rect(tx - lw * 0.16, ly + lh + 2 * k, lw * 0.32, 2 * k, C_CORAL[1], C_CORAL[2], C_CORAL[3], 0.9, k)
             else
                 vise.ui.draw_text(lx, ly, shown, 0.86, 0.90, 0.98, 0.90, f_tile)
             end
@@ -900,7 +1387,7 @@ function M.draw_wheel(vw, vh)
     -- ------------------------------------------------------------- hub
     local hr = size * 0.170
     vise.ui.draw_rect(cx - hr, cy - hr, hr * 2, hr * 2, 0.018, 0.025, 0.05, 0.55, hr)
-    vise.ui.draw_rect_outline(cx - hr, cy - hr, hr * 2, hr * 2, C_CYAN[1], C_CYAN[2], C_CYAN[3], 0.22, hr, 1.5 * k)
+    vise.ui.draw_rect_outline(cx - hr, cy - hr, hr * 2, hr * 2, C_CORAL[1], C_CORAL[2], C_CORAL[3], 0.22, hr, 1.5 * k)
     local hub_w = hr * 1.72
     local sel_emote = if list and u.slot then list[u.slot] else nil
 
@@ -920,7 +1407,7 @@ function M.draw_wheel(vw, vh)
         draw_hub_text(cx, cy, k, lines, C_WHITE, meta_text, meta_col, page_text)
     elseif searching then
         local suffix = if results_n == 1 then "" else "S"
-        draw_hub_text(cx, cy, k, { `{results_n} RESULT{suffix}` }, C_WHITE, "SEARCH RESULTS", C_CYAN, `PAGE {u.page} / {rcount}  -  PICK A SLOT`)
+        draw_hub_text(cx, cy, k, { `{results_n} RESULT{suffix}` }, C_WHITE, "SEARCH RESULTS", C_CORAL, `PAGE {u.page} / {rcount}  -  PICK A SLOT`)
     else
         local pg = pages_[u.page]
         local title = if pg and pg.title then string.upper(tostring(pg.title)) else "VI EMOTES"
@@ -929,18 +1416,13 @@ function M.draw_wheel(vw, vh)
 
     -- ------------------------------------------------------------- top bar
     local pad = 44 * k
-    vise.ui.draw_rect(pad, 28 * k, 4 * k, 38 * k, C_CYAN[1], C_CYAN[2], C_CYAN[3], 0.95, 2 * k)
+    vise.ui.draw_rect(pad, 28 * k, 4 * k, 38 * k, C_CORAL[1], C_CORAL[2], C_CORAL[3], 0.95, 2 * k)
     local f_brand = font("title", 31 * k)
     vise.ui.draw_text(pad + 15 * k + 1.5 * k, 23 * k + 1.5 * k, "VI EMOTES", 0, 0, 0, 0.6, f_brand)
     vise.ui.draw_text(pad + 15 * k, 23 * k, "VI EMOTES", 1, 1, 1, 0.98, f_brand)
-    local fx_count = 0
-    for _, e in ipairs(all) do
-        if e.id and FX[e.id] then
-            fx_count += 1
-        end
-    end
     local f_sub = font("small", 15 * k)
-    local subtitle = `{on_pages} EMOTES  /  {fx_count} WITH FX  /  {pages_n} PAGES`
+    local fav_n = #fav_list()
+    local subtitle = `{on_pages} EMOTES  /  {pages_n} PAGES  /  {fav_n} FAVOURITES`
     vise.ui.draw_text(pad + 15 * k, 63 * k, subtitle, 0.65, 0.72, 0.86, 0.92, f_sub)
 
     local f_chip = font("label", 13 * k)
@@ -951,24 +1433,25 @@ function M.draw_wheel(vw, vh)
         xr = chip_right(xr, 32 * k, "PINNED", C_GOLD, f_chip, k)
     end
     if deps.get_sync() then
-        xr = chip_right(xr, 32 * k, "SYNC ON", C_CYAN, f_chip, k)
+        xr = chip_right(xr, 32 * k, "SYNC ON", C_CORAL, f_chip, k)
     end
+    xr = chip_right(xr, 32 * k, if locker_open then "LOCKER ON" else "LOCKER  Y", C_PALM, f_chip, k)
 
     -- ------------------------------------------------------------- search bar
-    local sw = math.min(vw * 0.46, 760 * k)
+    local sw = math.min(vw * (if locker_open then 0.40 else 0.46), 760 * k)
     local sh = 52 * k
     local sy = 104 * k
     local sx = cx - sw * 0.5
     vise.ui.draw_rect(sx, sy, sw, sh, 0.04, 0.055, 0.105, 0.90, sh * 0.5)
-    local border_col = if focused then C_CYAN elseif searching then { 0.55, 0.8, 1.0 } else C_WHITE
+    local border_col = if focused then C_CORAL elseif searching then { 0.55, 0.8, 1.0 } else C_WHITE
     local border_a = if focused then 0.95 elseif searching then 0.55 else 0.16
     local border_th = if focused then 2.2 * k else 1.2 * k
     vise.ui.draw_rect_outline(sx, sy, sw, sh, border_col[1], border_col[2], border_col[3], border_a, sh * 0.5, border_th)
 
     -- magnifier icon
     local mgx, mgy = sx + 30 * k, sy + sh * 0.5 - 1.0 * k
-    vise.ui.draw_rect_outline(mgx - 8 * k, mgy - 8 * k, 16 * k, 16 * k, C_CYAN[1], C_CYAN[2], C_CYAN[3], 0.85, 8 * k, 2.1 * k)
-    vise.ui.draw_line(mgx + 6 * k, mgy + 6 * k, mgx + 13 * k, mgy + 13 * k, C_CYAN[1], C_CYAN[2], C_CYAN[3], 0.85, 2.4 * k)
+    vise.ui.draw_rect_outline(mgx - 8 * k, mgy - 8 * k, 16 * k, 16 * k, C_CORAL[1], C_CORAL[2], C_CORAL[3], 0.85, 8 * k, 2.1 * k)
+    vise.ui.draw_line(mgx + 6 * k, mgy + 6 * k, mgx + 13 * k, mgy + 13 * k, C_CORAL[1], C_CORAL[2], C_CORAL[3], 0.85, 2.4 * k)
 
     local tx = sx + 54 * k
     local max_tw = sw - 54 * k - 150 * k
@@ -979,7 +1462,7 @@ function M.draw_wheel(vw, vh)
     if query == "" then
         if focused and caret_on then
             local chh = sh * 0.42
-            vise.ui.draw_rect(tx, mid_y - chh * 0.5, 2.2 * k, chh, C_CYAN[1], C_CYAN[2], C_CYAN[3], 0.95, k)
+            vise.ui.draw_rect(tx, mid_y - chh * 0.5, 2.2 * k, chh, C_CORAL[1], C_CORAL[2], C_CORAL[3], 0.95, k)
         end
         local ph_text = if focused then "TYPE TO SEARCH EMOTES..." else "SEARCH EMOTES...  (PRESS A-Z OR /)"
         local _, phh = measure(ph_text, f_ph)
@@ -1005,12 +1488,12 @@ function M.draw_wheel(vw, vh)
         vise.ui.draw_text(tx, mid_y - qh * 0.5, shown, 0.97, 0.98, 1.0, 1, f_query)
         if focused and caret_on then
             local chh = sh * 0.46
-            vise.ui.draw_rect(tx + qw + 3 * k, mid_y - chh * 0.5, 2.2 * k, chh, C_CYAN[1], C_CYAN[2], C_CYAN[3], 0.95, k)
+            vise.ui.draw_rect(tx + qw + 3 * k, mid_y - chh * 0.5, 2.2 * k, chh, C_CORAL[1], C_CORAL[2], C_CORAL[3], 0.95, k)
         end
     end
     local f_res = font("small", 15 * k)
     local rt = nil
-    local rc = C_CYAN
+    local rc = C_CORAL
     local ra = 0.95
     if searching then
         local suffix = if results_n == 1 then "" else "S"
@@ -1024,6 +1507,24 @@ function M.draw_wheel(vw, vh)
         local rw, rh = measure(rt, f_res)
         vise.ui.draw_text(sx + sw - 24 * k - rw, mid_y - rh * 0.5, rt, rc[1], rc[2], rc[3], ra, f_res)
     end
+
+    -- emote volume meter under the search bar (settings.music_volume, 25%..200%)
+    local vol = if st and type(st.music_volume) == "number" then math.clamp(st.music_volume, 0.25, 2.0) else 1.0
+    local mv_w = math.min(300 * k, sw)
+    local mv_h = 24 * k
+    local mv_x = cx - mv_w * 0.5
+    local mv_y = sy + sh + 10 * k
+    vise.ui.draw_rect(mv_x, mv_y, mv_w, mv_h, 0.03, 0.045, 0.085, 0.90, mv_h * 0.5)
+    local fill_w = math.max(0, (mv_w - 4 * k) * math.clamp((vol - 0.25) / 1.75, 0, 1))
+    if fill_w > 0 then
+        vise.ui.draw_rect(mv_x + 2 * k, mv_y + 2 * k, fill_w, mv_h - 4 * k,
+            C_CORAL[1], C_CORAL[2], C_CORAL[3], 0.26, (mv_h - 4 * k) * 0.5)
+    end
+    vise.ui.draw_rect_outline(mv_x, mv_y, mv_w, mv_h, C_CORAL[1], C_CORAL[2], C_CORAL[3], 0.36, mv_h * 0.5, 1.0 * k)
+    local f_vol = font("label", 12 * k)
+    local vt = `EMOTE VOL  {math.floor(vol * 100 + 0.5)}%`
+    local vtw, vth = measure(vt, f_vol)
+    vise.ui.draw_text(cx - vtw * 0.5, mv_y + (mv_h - vth) * 0.5, vt, 0.92, 0.96, 1.0, 0.96, f_vol)
 
     -- ------------------------------------------------------------- hint rows
     local f_key = font("label", 13 * k)
@@ -1062,7 +1563,7 @@ function M.draw_wheel(vw, vh)
     local row1
     if focused then
         row1 = {
-            { "A-Z 0-9", "TYPE", C_CYAN },
+            { "A-Z 0-9", "TYPE", C_CORAL },
             { "UP/DOWN", "PICK RESULT" },
             { "ENTER", "PLAY", C_GOLD },
             { "TAB", "NAVIGATE" },
@@ -1070,7 +1571,7 @@ function M.draw_wheel(vw, vh)
         }
     elseif pinned then
         row1 = {
-            { "A-Z", "SEARCH", C_CYAN },
+            { "A-Z", "SEARCH", C_CORAL },
             { "1-8", "SELECT" },
             { "ENTER", "PLAY", C_GOLD },
             { "TAB", "TYPE" },
@@ -1078,7 +1579,7 @@ function M.draw_wheel(vw, vh)
         }
     else
         row1 = {
-            { "A-Z /", "SEARCH", C_CYAN },
+            { "A-Z /", "SEARCH", C_CORAL },
             { "1-8", "SELECT" },
             { "UP/DOWN", "MOVE" },
             { ", .", "PAGE" },
@@ -1103,8 +1604,33 @@ function M.draw_wheel(vw, vh)
             { "PAD X", "RESET" },
         }
     end
-    draw_row(row1, vh - 58 * k)
-    draw_row(row2, vh - 28 * k)
+    local row3
+    if focused then
+        row3 = {
+            { "RMB", "CLOSE" },
+            { "MOUSE4/5", "PAGE RESULTS" },
+            { "TAB", "FINISH TYPING" },
+        }
+    else
+        row3 = {
+            { "LMB", "PLAY", C_GOLD },
+            { "RMB", "BACK SLOT" },
+            { "F", "FAVOURITE", C_CORAL },
+            { "Y", "LOCKER", C_PALM },
+            { "MMB", "NEXT SLOT" },
+            { "MOUSE4/5", "PAGE" },
+            { "WHEEL", "PAGE" },
+            { "SHIFT+WHEEL", "SLOT" },
+            { "ALT+WHEEL", "VOLUME" },
+        }
+    end
+    draw_row(row1, vh - 82 * k)
+    draw_row(row2, vh - 52 * k)
+    draw_row(row3, vh - 22 * k)
+
+    if locker_open then
+        draw_locker(vw, vh, k)
+    end
 end
 
 -- ---------------------------------------------------------------------------
@@ -1132,8 +1658,8 @@ function M.draw_hud(vw, vh)
         local py = cy - ph * 0.5
         vise.ui.draw_rect(px + 2 * k, py + 3 * k, pw, ph, 0, 0, 0, 0.35 * a, ph * 0.5)
         vise.ui.draw_rect(px, py, pw, ph, 0.028, 0.04, 0.085, 0.88 * a, ph * 0.5)
-        vise.ui.draw_rect_outline(px, py, pw, ph, C_CYAN[1], C_CYAN[2], C_CYAN[3], 0.30 * a, ph * 0.5, 1.2 * k)
-        vise.ui.draw_rect(px + 14 * k, py + 6 * k, 4 * k, ph - 12 * k, C_CYAN[1], C_CYAN[2], C_CYAN[3], 0.95 * a, 2 * k)
+        vise.ui.draw_rect_outline(px, py, pw, ph, C_CORAL[1], C_CORAL[2], C_CORAL[3], 0.30 * a, ph * 0.5, 1.2 * k)
+        vise.ui.draw_rect(px + 14 * k, py + 6 * k, 4 * k, ph - 12 * k, C_CORAL[1], C_CORAL[2], C_CORAL[3], 0.95 * a, 2 * k)
         vise.ui.draw_text(px + 30 * k, py + (ph - th) * 0.5, u.toast, 0.97, 0.98, 1.0, a, ft)
     end
 
@@ -1201,13 +1727,151 @@ function M.draw_hud(vw, vh)
     if type(u.playing) == "string" and u.playing ~= "" then
         local chips = {}
         if u.music_on then
-            chips[#chips + 1] = { "MUSIC", C_CYAN }
+            chips[#chips + 1] = { "MUSIC", C_CORAL }
         end
         if u.walking then
             chips[#chips + 1] = { "WALKING", C_GOLD }
         end
-        card(next_bottom, C_CYAN, string.upper(u.playing), chips, nil)
+        card(next_bottom, C_CORAL, string.upper(u.playing), chips, nil)
     end
+end
+
+-- ---------------------------------------------------------------------------
+-- VISE menu window (vise.ui.on_menu): real mouse cursor, slider + buttons.
+-- Runs on the render thread: only reads state and queues actions for M.take().
+-- ---------------------------------------------------------------------------
+
+local function clip_text(s, max_bytes)
+    if #s <= max_bytes then
+        return s
+    end
+    local cut = max_bytes - 2
+    while cut > 0 do
+        local b = string.byte(s, cut + 1)
+        if b and b >= 128 and b < 192 then
+            cut -= 1
+        else
+            break
+        end
+    end
+    return string.sub(s, 1, cut) .. ".."
+end
+
+function M.draw_menu()
+    if not deps then
+        return
+    end
+    local st = get_settings()
+    local u = get_ui()
+    local ui_ = if type(vise) == "table" then vise.ui else nil
+    if not st or not u or not ui_ or not ui_.window then
+        return
+    end
+    local real_vol = if type(st.music_volume) == "number" then math.clamp(st.music_volume, 0.25, 2.0) else 1.0
+    if menu_seen_vol ~= real_vol then
+        menu_seen_vol = real_vol
+        menu_vol_preview = nil
+    end
+    local shown = pending_volume
+    if shown == nil then
+        shown = menu_vol_preview
+    end
+    if shown == nil then
+        shown = real_vol
+    end
+    local pages_n = M.page_count()
+    local page = u.page or 1
+    if pages_n > 0 then
+        page = ((page - 1) % pages_n) + 1
+    end
+    local win_open = u.wheel_open == true
+    local sync_on = deps.get_sync() == true
+    local sync_key = string.upper(tostring(st.sync_key or "Y"))
+
+    pcall(ui_.push_color, "title_bg", 0.05, 0.08, 0.16, 0.96)
+    pcall(ui_.push_color, "border", C_CORAL[1], C_CORAL[2], C_CORAL[3], 0.55)
+    pcall(ui_.push_color, "button", 0.10, 0.15, 0.26, 0.95)
+    pcall(ui_.push_color, "button_hover", 0.16, 0.28, 0.42, 0.98)
+    pcall(ui_.push_color, "text", 0.92, 0.95, 1.0, 1.0)
+    pcall(ui_.window, "VI Emotes", function()
+        ui_.text("Emote music volume (only emote audio; never game volume)")
+        local nv = ui_.slider_float("Emote volume", shown, 0.25, 2.0)
+        local nv_num = tonumber(nv)
+        if nv_num and nv_num == nv_num and math.abs(nv_num - shown) > 0.0005 then
+            local clamped = math.clamp(nv_num, 0.25, 2.0)
+            menu_vol_preview = clamped
+            queue_volume(clamped)
+        end
+        local cur = pending_volume
+        if cur == nil then
+            cur = menu_vol_preview
+        end
+        if cur == nil then
+            cur = real_vol
+        end
+        ui_.text(string.format("Volume: %d%%   (25%% - 200%%, saved automatically)", math.floor(cur * 100 + 0.5)))
+        if ui_.button("-5%") then
+            adjust_volume(-0.05)
+        end
+        ui_.same_line()
+        if ui_.button("+5%") then
+            adjust_volume(0.05)
+        end
+        ui_.same_line()
+        if ui_.button("100%") then
+            queue_volume(1.0)
+        end
+        ui_.separator()
+        if ui_.button("< Prev page") then
+            queue({ kind = "page", delta = -1 })
+        end
+        ui_.same_line()
+        if ui_.button("Next page >") then
+            queue({ kind = "page", delta = 1 })
+        end
+        ui_.same_line()
+        if ui_.button(if win_open then "Close wheel" else "Open wheel") then
+            queue({ kind = if win_open then "close_wheel" else "open_wheel" })
+        end
+        local list = M.page(page)
+        local count = if list then #list else 0
+        local pages_ = deps.get_pages()
+        local pg = if pages_ then pages_[page] else nil
+        local pg_title = if pg and pg.title then tostring(pg.title) else ""
+        ui_.text(string.format("%s  -  Page %d / %d  -  %d emotes", pg_title, page, math.max(1, pages_n), count))
+        local last_i = math.min(SLOTS, count)
+        for i = 1, last_i do
+            local emote = list[i]
+            local label = string.format("%d. %s", i, clip_text(tostring(emote.label or "?"), 20))
+            if emote.is_experimental then
+                label = label .. " [EXP]"
+            elseif emote.walk then
+                label = label .. " [W]"
+            end
+            if ui_.button(label) then
+                queue({ kind = "play", emote = emote })
+            end
+            if i % 2 == 1 and i < last_i then
+                ui_.same_line()
+            end
+        end
+        if count == 0 then
+            ui_.text("No emotes on this page.")
+        end
+        ui_.separator()
+        if ui_.button("NPC Sync (" .. sync_key .. ")") then
+            queue({ kind = "sync" })
+        end
+        ui_.same_line()
+        if ui_.button("Reset / Unstuck") then
+            queue({ kind = "reset" })
+        end
+        ui_.text(if sync_on then "NPC sync: ON" else "NPC sync: OFF")
+        ui_.text("In the wheel: LMB play/select | RMB close | MMB next slot")
+        ui_.text("MOUSE4/5 page | Wheel page | Shift+Wheel slot | Alt+Wheel volume")
+        ui_.text("Keyboard in wheel: arrows select, MINUS/EQUALS volume +/-5%")
+    end, { x = 42, y = 42, w = 440, h = 570, bg = { 0.035, 0.045, 0.085, 0.94 } })
+    pcall(ui_.pop_color, 5)
 end
 
 return M

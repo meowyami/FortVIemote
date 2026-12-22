@@ -1,14 +1,14 @@
 # VI Emotes – Fortnite Add-On (1,047 Emotes)
 
-> **v0.3.4-hotfix1 (2026-12-22)** — release notes: see [`CHANGELOG.md`](CHANGELOG.md).
-> The ready-to-install build is attached to the GitHub release
-> [`v0.3.4`](https://github.com/meowyami/FortVIemote/releases/tag/v0.3.4) as `v0.3.4.zip`
-> (hotfix 1: `v0.3.4-hotfix1.zip` on the same release).
-> (drop `plugins/` and `scripts/` into your GTA VI / VISE folder).
+> **v0.3.4 (2026-12-22) — works now.** The release build is `v0.3.4-hotfix2.zip`; it loads in
+> game (confirmed in `vise.log`: `1047 emotes in 131 wheel pages`, `ready: hold B ...`,
+> `[VI FX] ready`). Release notes: [`CHANGELOG.md`](CHANGELOG.md).
+> Download: [`v0.3.4`](https://github.com/meowyami/FortVIemote/releases/tag/v0.3.4).
+> Drop `plugins/` and `scripts/` into your GTA VI / VISE folder.
 
 An Modified version of  **[VI Emotes v1.2.1](https://github.com/skicarver522/VI-Emotes)** (GTA VI, VISE) that extends the
-emote wheel from 129 to **450 emotes** (129 original + **421 Fortnite**), adds a **redesigned emote wheel with
-instant search**, a cleaner HUD
+emote wheel from 129 to **1,047 emotes** (129 original + **918 Fortnite**), adds a **redesigned emote wheel with
+instant search**, a cleaner HUD, a locker panel and source-timed visual effects
 
 > Fan project, non-commercial. Fortnite is a trademark of Epic Games. See [Credits & licenses](#credits--licenses).
 
