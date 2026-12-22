@@ -57,7 +57,7 @@ local UI_DIR = "vi_emotes/ui/"
 local RDR_DIR = "vi_emotes/rdr/"
 local FN_DIR = "vi_emotes/fortnite/"
 local MUSIC_DIR = "vi_emotes/music/"
-local SETTINGS_VERSION = 14
+local SETTINGS_VERSION = 15
 local MUSIC_GAIN = 0.55       -- overall music level (the menu volume multiplies this)
 local WALK_SPEED = 1.4        -- metres a second of GTA's walk (move rate 1)
 local DEFAULT_DANCE = 0xAF92DD46 -- stand_dance_techno_high: stand-in when there is no body animation
@@ -89,6 +89,13 @@ local DEFAULTS = {
     wheel_in_vehicle = false,-- allow opening the emote wheel inside vehicles (off by default to keep car radio clean)
     quick_tap = false,       -- tap the wheel button to stop or replay the last emote (off by default: hold-only wheel)
     extra_pages = false,     -- also the GTA dances and the Fortnite-track pages of the first versions
+    wheel_style = "FORTNITE", -- "FORTNITE" (VI-Emotes 2.0.1 wheel) or "CLASSIC" (our GTA VI night wheel)
+    -- VI-Emotes 2.0.1: Conga Line (group emotes)
+    conga_key = "C",         -- Conga Line in the wheel (KB/Mouse)
+    conga_pad = "DPAD_UP",   -- Conga Line in the wheel (pad)
+    conga_key_mod = "",      -- optional 1st key of a Conga Line combo (KB/Mouse)
+    conga_pad_mod = "RS",    -- 1st button of the Conga Line combo (pad): RS/R3 + D-Pad Up
+    conga_anywhere = true,   -- the Conga Line key / combo also works with the wheel closed
 }
 
 local settings = {}
@@ -180,6 +187,13 @@ local function load_settings()
                 settings.fx = true
             end
         end
+        if version < 15 then
+            -- version 15: VI-Emotes 2.0.1 features (Conga Line + group emotes); the stock Conga
+            -- pad combo is RS/R3 + D-Pad Up (a custom binding is kept)
+            if settings.conga_pad == "DPAD_UP" and (settings.conga_pad_mod or "") == "" then
+                settings.conga_pad_mod = DEFAULTS.conga_pad_mod
+            end
+        end
     end
     if pad_is_rs(settings.pad_button) then
         -- older builds let the player bind RS / R3; that is the aim stick, so fall back
@@ -191,6 +205,9 @@ local function load_settings()
     settings.sync_radius = math.clamp(math.floor(settings.sync_radius), 10, 500)
     settings.sync_max = math.clamp(math.floor(settings.sync_max), 1, 500)
     settings.music_volume = math.clamp(settings.music_volume, 0.25, 2.0)
+    if settings.wheel_style ~= "CLASSIC" then
+        settings.wheel_style = "FORTNITE"
+    end
 end
 
 local function save_settings()
@@ -449,6 +466,10 @@ vx.stale_stats = { forced = 0, on_screen = 0, near = 0, mid = 0, far = 0 }
 local function toast(text: string)
     ui.toast = text
     ui.toast_t = 2.5
+    -- the UI module keeps a short history for the last toast (shown under the title in the wheel)
+    if vx.UIX and vx.UIX.note then
+        pcall(vx.UIX.note, text)
+    end
 end
 
 local function enqueue(job)
@@ -469,7 +490,7 @@ local function ui_sound(name: string)
         return
     end
     -- the Fortnite wheel's own nav / play sounds when present, ours otherwise
-    local fn_path = FN_DIR .. name .. ".wav"
+    local fn_path = UI_DIR .. "fn/sfx/" .. name .. ".wav"
     local ok, played = pcall(vise.audio.play, fn_path)
     if ok and played ~= false then
         ui_sound_cache[name] = fn_path
@@ -975,13 +996,15 @@ local function music_start(emote, x: number, y: number, z: number)
 end
 
 local function music_tick(ped: string?)
+    -- No emote, no music: do not pay two native calls every single frame for a listener that
+    -- nothing is playing through. (The listener is refreshed on the frame the music starts.)
+    if not music.emote then
+        return
+    end
     local okc, cx, cy, cz = call("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
     local okr, _, _, ch = call("CAMERA::GET_FINAL_RENDERED_CAM_ROT", "i32->v3", 2)
     if okc and okr then
         pcall(vise.audio.listener, cx, cy, cz, ch)
-    end
-    if not music.emote then
-        return
     end
     local x, y, z
     if music.anchor then
@@ -1003,7 +1026,9 @@ local function music_tick(ped: string?)
             end
         end
         local vol = settings.music_volume * MUSIC_GAIN * atten
-        if math.abs(vol - music.last_vol) > 0.01 then
+        -- only resend when the level really moved: every event is a JSON round trip on the
+        -- script thread and walking in and out of the 4 m radius used to send one every frame
+        if math.abs(vol - music.last_vol) > 0.04 then
             music.last_vol = vol
             pcall(vise.events.emit, "vi_emotes:pose", { cmd = "music_vol", vol = string.format("%.3f", vol) })
         end
@@ -1366,6 +1391,10 @@ local function prop_start(ped: string, emote, is_player: boolean)
 end
 
 local function prop_tick(step: number)
+    -- Nothing to do when no prop is alive: skip the pause check and the per-ped scans
+    if next(ped_props) == nil then
+        return
+    end
     prop_clock += step
     local paused = is_game_paused()
     local dead_peds = {}
@@ -1592,7 +1621,7 @@ local function end_sync(allow_yield: boolean?)
                 lock_guest_state(h, false, true)
             end
         end
-        if allow_yield and idx % 60 == 0 then
+        if allow_yield and idx % 30 == 0 then
             yield_tick()
         end
     end
@@ -1697,6 +1726,1877 @@ local function enforce_guest_lock(h: string, g: GuestState)
         set_ik_enabled(h, false)
     elseif sync_emote then
         start_scenario(h, sync_emote.hash or DEFAULT_DANCE)
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Group emotes (Fortnite group emotes, e.g. You Never Can Tell): the people closest to the player,
+-- within GROUP_RADIUS, take the other roles. Each role has its own clip and its place around the
+-- player (Fortnite's GroupEmotePositionOffset: x right, y forward, metres, yaw added to the player's
+-- heading), and plays in time with the player's clip (sync_clip). They stop with the player's emote.
+-- ---------------------------------------------------------------------------
+
+vx.GROUP_RADIUS = 3.0
+vx.CONGA_RADIUS = 4.5 -- Conga Line: people you walk past a bit farther away join too
+vx.partners = {}       -- [handle] = { role, frozen, freeze_at, hp }
+vx.partner_list = {}
+vx.partner_emote = nil
+
+function vx.hand_ik_send(h: string, side: string, dr: number, df: number, dz: number, w: number)
+    if not pose.ready or #h ~= 16 then
+        return
+    end
+    pcall(vise.events.emit, "vi_emotes:pose", {
+        cmd = "hand_ik",
+        ped = hex_handle(h),
+        side = side,
+        dx = string.format("%.4f", dr),
+        dy = string.format("%.4f", df),
+        dz = string.format("%.4f", dz),
+        w = string.format("%.3f", w),
+    })
+end
+
+function vx.hand_ik_clear(h: string?)
+    if not h or not pose.ready or #h ~= 16 then
+        return
+    end
+    pcall(vise.events.emit, "vi_emotes:pose", {
+        cmd = "hand_ik",
+        ped = hex_handle(h),
+        side = "B",
+        dx = "0",
+        dy = "0",
+        dz = "0",
+        w = "0",
+    })
+end
+
+function vx.bone_side(name: string?): string?
+    if type(name) ~= "string" then
+        return nil
+    end
+    if string.find(name, "_L_", 1, true) then
+        return "L"
+    end
+    if string.find(name, "_R_", 1, true) then
+        return "R"
+    end
+    return nil
+end
+
+function vx.ped_basis(h: string, ffx: number, ffy: number): (number, number, number, number)
+    local okf, fx, fy = call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", h)
+    if okf and type(fx) == "number" and type(fy) == "number" and fx * fx + fy * fy >= 0.25 then
+        local fl = math.sqrt(fx * fx + fy * fy)
+        fx, fy = fx / fl, fy / fl
+        return fx, fy, fy, -fx
+    end
+    return ffx, ffy, ffy, -ffx
+end
+
+function vx.partner_free(h: string)
+    vx.hand_ik_clear(h)
+    pose_stop(h)
+    if exists(h) then
+        call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", h, false)
+        set_ik_enabled(h, true)
+        if not flag("ENTITY::IS_ENTITY_DEAD", h) and not flag("PED::IS_PED_RAGDOLL", h) and not in_vehicle(h) then
+            clear_tasks(h, false)
+        end
+        lock_guest_state(h, false, true)
+    end
+end
+
+-- puts a partner on its spot (x, y on the player's floor, facing set by its role); true when it took
+function vx.partner_place(h: string, p): boolean
+    call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", h, false)
+    local ok = call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", h, p.tx, p.ty, p.tz, false, false, false, 0.0)
+    local gx, gy = coords(h)
+    if not ok or not gx or (gx - p.tx) ^ 2 + ((gy :: number) - p.ty) ^ 2 > 0.04 then
+        call("ENTITY::SET_ENTITY_COORDS", "h,v3,b,b,b,f32->", h, p.tx, p.ty, p.tz, false, false, false, 0.0)
+        gx, gy = coords(h)
+    end
+    call("ENTITY::SET_ENTITY_HEADING", "h,f32->", h, p.heading)
+    call("ENTITY::SET_ENTITY_VELOCITY", "h,v3->", h, 0.0, 0.0, 0.0)
+    if p.frozen then
+        call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", h, true)
+    end
+    return gx ~= nil and (gx - p.tx) ^ 2 + ((gy :: number) - p.ty) ^ 2 <= 0.04
+end
+
+-- how far a partner is from its spot: metres (horizontal), degrees
+function vx.partner_error(h: string, p): (number, number)
+    local gx, gy = coords(h)
+    if not gx then
+        return 999, 0
+    end
+    local d = math.sqrt((gx - p.tx) ^ 2 + ((gy :: number) - p.ty) ^ 2)
+    local dh = (heading(h) - p.heading + 3 * math.pi) % (2 * math.pi) - math.pi -- radians (GTA VI)
+    return d, math.deg(dh)
+end
+
+vx.probe_results = {}
+vx.probe_gen = 0
+
+function vx.group_release()
+    local list = vx.partner_list
+    vx.partner_list = {}
+    vx.partners = {}
+    vx.partner_emote = nil
+    vx.group_fr = nil
+    vx.group_moving = false
+    vx.group_settle_until = 0
+    vx.trail = nil
+    vx.group_player_clip = nil
+    vx.group_jl_dir = nil
+    table.clear(vx.touch_learn)
+    table.clear(vx.probe_results)
+    vx.hand_ik_clear(player_ped())
+    for _, h in ipairs(list) do
+        vx.partner_free(h)
+    end
+end
+
+function vx.group_drop(h: string)
+    if not vx.partners[h] then
+        return
+    end
+    vx.partners[h] = nil
+    local kept = {}
+    for _, ph in ipairs(vx.partner_list) do
+        if ph ~= h then
+            table.insert(kept, ph)
+        end
+    end
+    vx.partner_list = kept
+    vx.partner_free(h)
+end
+
+-- people standing within GROUP_RADIUS of the player (same floor), closest first
+function vx.group_candidates(ped: string, px: number, py: number, pz: number)
+    local out = {}
+    local seen: { [string]: boolean } = {}
+    local rad = if vx.conga_emote then vx.CONGA_RADIUS else vx.GROUP_RADIUS
+    local r2 = rad * rad
+    local function consider(h: string)
+        if seen[h] or h == ped then
+            return
+        end
+        seen[h] = true
+        local x, y, z = coords(h)
+        if not x then
+            return
+        end
+        local dx, dy, dz = x - px, (y :: number) - py, (z :: number) - pz
+        local d2 = dx * dx + dy * dy
+        if d2 > r2 or math.abs(dz) > 1.5 then
+            return
+        end
+        if flag("PED::IS_PED_A_PLAYER", h) or not flag("PED::IS_PED_HUMAN", h) or not can_recruit_guest(h) then
+            return
+        end
+        table.insert(out, { h = h, d2 = d2 })
+    end
+    for _, h in ipairs(nearby_peds(ped)) do
+        consider(h)
+    end
+    if vx.conga_emote or #vx.partner_list >= 6 then
+        -- the game's nearby list holds only the ~16 closest peds: with a long line they are all partners
+        -- and nobody new was ever found (the Conga Line stopped growing at 16). The plugin's scan is
+        -- sorted by distance: its first 64 are enough
+        vx.scan_clock = sync_clock
+        local w = all_world_peds(ped, px, py, pz)
+        for i = 1, math.min(#w, 64) do
+            consider(w[i])
+        end
+    end
+    for _, h in ipairs(guest_list) do
+        consider(h)
+    end
+    table.sort(out, function(a, b)
+        return a.d2 < b.d2
+    end)
+    return out
+end
+
+-- world position of a ped bone by name (nil when the game does not give it)
+function vx.bone_at(h: string, name: string): (number?, number?, number?)
+    local okb, b = call("PED::GET_PED_BONE_INDEX", "h,u32->i32", h, vise.joaat(name))
+    if not okb or type(b) ~= "number" or b < 0 then
+        return nil
+    end
+    local ok, x, y, z = call("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "h,i32->v3", h, b)
+    if not ok or type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" or (x == 0 and y == 0 and z == 0) then
+        return nil
+    end
+    return x, y, z
+end
+
+-- a ped's body size and how high its origin sits above its feet. Size = leg length (thigh->calf->foot,
+-- the same in any pose) over the 0.86 m reference, clamped like the pose plugin scales the dance's root
+-- motion, so the group spacing grows and shrinks with the bodies (nobody is stretched).
+function vx.ped_size(h: string): (number, number?)
+    local legs, n = 0, 0
+    local foot_z = nil
+    for _, side in ipairs({ "L", "R" }) do
+        local tx, ty, tz = vx.bone_at(h, `SKEL_{side}_Thigh`)
+        local cx, cy, cz = vx.bone_at(h, `SKEL_{side}_Calf`)
+        local fx, fy, fz = vx.bone_at(h, `SKEL_{side}_Foot`)
+        if tx and cx and fx then
+            local a = math.sqrt((tx - cx) ^ 2 + ((ty :: number) - (cy :: number)) ^ 2 + ((tz :: number) - (cz :: number)) ^ 2)
+            local b = math.sqrt((cx - fx) ^ 2 + ((cy :: number) - (fy :: number)) ^ 2 + ((cz :: number) - (fz :: number)) ^ 2)
+            if a + b > 0.35 and a + b < 1.5 then
+                legs += a + b
+                n += 1
+            end
+        end
+        if fz then
+            foot_z = if foot_z then math.min(foot_z, fz :: number) else fz
+        end
+    end
+    local size = if n > 0 then math.clamp(legs / n / 0.86, 0.7, 1.3) else 1.0
+    local _, _, oz = coords(h)
+    local drop = if oz and foot_z then (oz :: number) - (foot_z :: number) else nil
+    return size, drop
+end
+
+function vx.shoulder_z(h: string): number?
+    local _, _, lz = vx.bone_at(h, "SKEL_L_UpperArm")
+    local _, _, rz = vx.bone_at(h, "SKEL_R_UpperArm")
+    if lz and rz then
+        return ((lz :: number) + (rz :: number)) * 0.5
+    end
+    return lz or rz
+end
+
+-- the player's place and facing when the group emote starts: every role keeps its spot around it
+function vx.group_frame(ped: string)
+    local px, py, pz = coords(ped)
+    if not px then
+        return nil
+    end
+    -- GTA VI entity headings are RADIANS (GET/SET_ENTITY_HEADING, binary-verified in VISE's examples)
+    local hd = heading(ped)
+    local okf, fx, fy = call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", ped)
+    if not okf or type(fx) ~= "number" or type(fy) ~= "number" or fx * fx + fy * fy < 0.25 then
+        fx, fy = -math.sin(hd), math.cos(hd)
+    end
+    local fl = math.sqrt(fx * fx + fy * fy)
+    fx, fy = fx / fl, fy / fl
+    -- which way headings turn (GTA V: counter-clockwise), read from the game's own forward vector, so a
+    -- role's yaw (degrees, counter-clockwise like GTA) turns the right way whatever the convention
+    local ccw = (-math.sin(hd) - fx) ^ 2 + (math.cos(hd) - fy) ^ 2 <= (math.sin(hd) - fx) ^ 2 + (math.cos(hd) - fy) ^ 2
+    local size, drop = vx.ped_size(ped)
+    return { ped = ped, px = px, py = py :: number, pz = pz :: number, hd = hd, fx = fx, fy = fy, rx = fy, ry = -fx, -- right of forward (z up)
+        ys = if ccw then 1 else -1, size = size, feet_z = if drop then (pz :: number) - drop else nil,
+        sh_z = vx.shoulder_z(ped) }
+end
+
+-- Fixed millimeter-calibrated partner offsets (right, fwd in leader frame, metres) for the two
+-- fixed story protagonists: Jason (size 0.91, leg 0.83m) <-> Lucia (size 1.04, leg 0.87m), whatever their outfit's
+-- bone count. Until 20/12 the two names were the wrong way round here (the spots were always right for the pair
+-- they were measured on: only the labels were swapped).
+-- Key format: "<emote>:<role>:J2L" (Jason leader, Lucia partner) or "<emote>:<role>:L2J" (Lucia leader, Jason partner).
+-- Derived directly from live vise.log probe measurements with err = 0.0mm; all other NPC pairs stay dynamic.
+vx.JL_FIXED = {
+    -- Bear Hug (identical spot both ways: bearhug_j / bearhug_l are exact 180-deg mirrors; Lucia plays bearhug_j)
+    ["bearhug:1:L2J"]    = { x =  0.040, y = 1.120 },
+    ["bearhug:1:J2L"]    = { x =  0.040, y = 1.120 },
+    -- High Five (right hand slap)
+    ["highfive:1:L2J"]   = { x =  0.80, y = 1.08 },
+    ["highfive:1:J2L"]   = { x =  0.77, y = 1.03 },
+    -- Fusion! Hah!! (both top & bottom index fingers)
+    ["fusionhah:1:L2J"]  = { x = -1.42, y = 0.08 },
+    ["fusionhah:1:J2L"]  = { x = -1.39, y = 0.02 },
+    -- Shake & Split (right hand handshake)
+    ["shakesplit:1:L2J"] = { x = -0.08, y = 1.21 },
+    ["shakesplit:1:J2L"] = { x = -0.09, y = 1.10 },
+    -- Feel It (both hands clasped)
+    ["feelit:1:L2J"]     = { x =  0.03, y = 1.23 },
+    ["feelit:1:J2L"]     = { x =  0.00, y = 1.18 },
+    -- Side-by-side / facing non-touch group emotes
+    ["lastforever:1:L2J"]  = { x =  1.47, y = 0.00 },
+    ["lastforever:1:J2L"]  = { x =  1.47, y = 0.00 },
+    ["nevercantell:1:L2J"] = { x =  0.00, y = 1.13 },
+    ["nevercantell:1:J2L"] = { x =  0.00, y = 1.13 },
+    -- Fortnite-direct group emotes: from the "dyn spot" the Jason/Lucia probes logged on 20/12 (both ways, mean of
+    -- the plays; Jason-leads Fist Bump / Boop! / Bazooka re-measured with the dense 0.08 s contact sampling and
+    -- Boop!'s nose target). Bazooka keeps 0.80 m on purpose (the handshake alone asks 0.65-0.67 m and the bodies go through
+    -- each other): the arms reach the rest.
+    ["fistbump:1:L2J"]   = { x =  0.026, y = 1.433 },
+    ["fistbump:1:J2L"]   = { x =  0.018, y = 1.359 },
+    ["boop:1:L2J"]       = { x =  0.036, y = 1.013 },
+    ["boop:1:J2L"]       = { x = -0.028, y = 0.975 },
+    ["illegal:1:L2J"]    = { x =  0.019, y = 1.390 },
+    ["illegal:1:J2L"]    = { x = -0.009, y = 1.397 },
+    ["bazooka:1:L2J"]    = { x = -0.80, y = -0.003 },
+    ["bazooka:1:J2L"]    = { x = -0.80, y = -0.080 },
+    ["businessupfront:1:L2J"] = { x = -0.010, y = 1.430 },
+    ["businessupfront:1:J2L"] = { x = -0.052, y = 1.419 },
+}
+
+vx.PROTAG_MODELS = {
+    ["0XC2EF4E3028B7EF11"] = true, -- vise-validate: model-hash (a protagonist; which one is not verified)
+    ["0X0D55AC9A19F4487A"] = true, -- vise-validate: model-hash (the other protagonist)
+}
+
+function vx.jl_dir_from_size(s_a: number, s_b: number): string?
+    -- Fast frame-0 match: Lucia measures 1.04, Jason 0.91 (leg bones; checked in game 20/12: the 0.91 player was Jason)
+    if s_a >= 1.01 and s_a <= 1.07 and s_b >= 0.88 and s_b <= 0.94 then
+        return "L2J"
+    elseif s_b >= 1.01 and s_b <= 1.07 and s_a >= 0.88 and s_a <= 0.94 then
+        return "J2L"
+    end
+    return nil
+end
+
+function vx.jl_dir_from_peds(ped_a: string?, ped_b: string?, s_a: number?, s_b: number?, skel_a: number?, skel_b: number?): string?
+    -- Outfit/hair changes alter GTA VI protagonist bone counts (e.g. Jason 867 vs 902),
+    -- so identify Jason <-> Lucia via immutable entity model hashes first.
+    if ped_a and ped_b then
+        local oka, ma = call("ENTITY::GET_ENTITY_MODEL", "h->u64", ped_a)
+        local okb, mb = call("ENTITY::GET_ENTITY_MODEL", "h->u64", ped_b)
+        if oka and okb and type(ma) == "string" and type(mb) == "string" then
+            local ua, ub = string.upper(ma), string.upper(mb)
+            if ua ~= ub and vx.PROTAG_MODELS[ua] and vx.PROTAG_MODELS[ub] then
+                local sa_v = s_a or vx.ped_size(ped_a)
+                local sb_v = s_b or vx.ped_size(ped_b)
+                if math.abs(sa_v - sb_v) > 0.04 then
+                    return if sa_v > sb_v then "L2J" else "J2L" -- the longer legs are Lucia's
+                end
+                return if ua == "0XC2EF4E3028B7EF11" then "L2J" else "J2L" -- vise-validate: model-hash
+            end
+            if not (skel_a and skel_b and skel_a >= 700 and skel_b >= 700) then
+                return nil
+            end
+        end
+    end
+    -- Fallback for story/cutscene hero model variants (hero rigs have >= 700 bones vs crowd NPCs ~200-450)
+    if skel_a and skel_b then
+        if skel_a >= 700 and skel_b >= 700 and s_a and s_b then
+            return vx.jl_dir_from_size(s_a, s_b)
+        end
+        return nil
+    end
+    if s_a and s_b then
+        return vx.jl_dir_from_size(s_a, s_b)
+    end
+    return nil
+end
+
+-- Picks the player's actual clip for character-keyed Jason <-> Lucia group emotes (e.g. Bear Hug: Lucia always
+-- plays bearhug_j, Jason bearhug_l, so the two directions are exact 180-deg mirrors).
+function vx.pick_group_player_clip(ped: string, emote): string
+    vx.group_player_clip = nil
+    vx.group_jl_dir = nil
+    if not emote.jl_clips or not emote.group then
+        return emote.pose
+    end
+    local px, py, pz = coords(ped)
+    if not px then
+        return emote.pose
+    end
+    local cands = vx.group_candidates(ped, px, py :: number, pz :: number)
+    if #cands == 0 then
+        return emote.pose
+    end
+    local psize = vx.ped_size(ped)
+    local csize = vx.ped_size(cands[1].h)
+    local jl_dir = vx.jl_dir_from_peds(ped, cands[1].h, psize, csize)
+    local pair = if jl_dir then emote.jl_clips[jl_dir] else nil
+    if pair and type(pair.player) == "string" and pair.player ~= "" then
+        vx.group_player_clip = pair.player
+        vx.group_jl_dir = jl_dir
+        return pair.player
+    end
+    return emote.pose
+end
+
+-- puts person h on role i of the group emote, in time with the player's clip
+function vx.partner_add(emote, fr, i: number, h: string, moving: boolean?)
+    local role = emote.group[i]
+    if guests[h] then
+        -- a party guest standing next to you takes the role: it leaves the party
+        guests[h] = nil
+        vx.left_party = true
+    end
+    local psize, pdrop = vx.ped_size(h)
+    local tz = if fr.feet_z and pdrop then math.clamp(fr.feet_z + pdrop, fr.pz - 0.35, fr.pz + 0.35) else fr.pz
+    local k = (fr.size + psize) / 2
+    local fix_key = `{emote.pose}:{i}`
+    local jl_dir = vx.jl_dir_from_peds(fr.ped, h, fr.size, psize)
+    local jl_spot = if jl_dir then vx.JL_FIXED[`{fix_key}:{jl_dir}`] else nil
+    local x = if jl_spot then jl_spot.x else (tonumber(role.x) or 0) * k
+    local y = if jl_spot then jl_spot.y else (tonumber(role.y) or 0) * k
+    local tx = fr.px + fr.rx * x + fr.fx * y
+    local ty = fr.py + fr.ry * x + fr.fy * y
+    local th = (fr.hd + fr.ys * math.rad(tonumber(role.yaw) or 0)) % (2 * math.pi)
+    if role.trail and vx.trail and vx.partner_emote == emote then
+        local qx, qy, qfx, qfy = vx.trail_point(fr.px, fr.py, math.max(0.3, -(tonumber(role.y) or 0) * vx.QUEUE_K))
+        tx, ty = qx, qy
+        th = (if fr.ys > 0 then math.atan2(-qfx, qfy) else math.atan2(qfx, qfy)) % (2 * math.pi)
+    end
+    lock_guest_state(h, true, true, true)
+    call("ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY", "h->", h)
+    if flag("ENTITY::IS_ENTITY_ATTACHED_TO_ANY_OBJECT", h) then
+        call("ENTITY::DETACH_ENTITY", "h,b,b->", h, true, true)
+    end
+    if is_in_scenario(h) then
+        call("PED::SET_PED_SHOULD_PLAY_IMMEDIATE_SCENARIO_EXIT", "h->", h)
+    end
+    call("TASK::CLEAR_PED_SECONDARY_TASK", "h->", h)
+    clear_tasks(h, true)
+    local ox, oy, oz = coords(h)
+    -- its root height above the ground as the game's physics keeps it (moving group emotes put it back there
+    -- on every step); a seated or odd one is not trusted, yours stands in for it
+    local rh0, ankle0 = nil, nil
+    if ox and not is_in_scenario(h) then
+        local g0 = vx.ground_z(ox, oy :: number, oz :: number)
+        if g0 then
+            local v = (oz :: number) - g0
+            if v > 0.6 and v < 1.4 and (not vx.player_rh or math.abs(v - vx.player_rh) < 0.2) then
+                rh0 = v
+                -- its ankles above the ground standing on its own: where a planted foot belongs
+                local fz = vx.foot_min_z(h, nil)
+                if fz and fz - g0 > 0.03 and fz - g0 < 0.2 then
+                    ankle0 = fz - g0
+                end
+            end
+        end
+    end
+    local yang = fr.ys * math.rad(tonumber(role.yaw) or 0)
+    local yc, ys = math.cos(yang), math.sin(yang)
+    local pfx = fr.fx * yc - fr.fy * ys
+    local pfy = fr.fx * ys + fr.fy * yc
+    local jl_pair = if i == 1 and jl_dir and emote.jl_clips then emote.jl_clips[jl_dir] else nil
+    local partner_clip = if jl_pair and type(jl_pair.partner) == "string" and jl_pair.partner ~= "" then jl_pair.partner else tostring(role.clip)
+    local sync_clip = vx.group_player_clip or emote.pose
+    local role_touch = role.touch
+    if jl_dir == "J2L" and role.touch_j2l then
+        role_touch = role.touch_j2l
+    elseif jl_dir == "L2J" and role.touch_l2j then
+        role_touch = role.touch_l2j
+    end
+    vx.probe_gen += 1
+    local p = { role = i, frozen = false, freeze_at = sync_clock + 0.45, hp = health(h),
+        tx = tx, ty = ty, tz = tz, tx_base = tx, ty_base = ty, heading = th, fx = pfx, fy = pfy,
+        psize = psize, jl_locked = jl_spot ~= nil, dh_z = 0.0, ik = {}, probes = {}, probe_done = false, probe_tries = 0,
+        probe_gen = vx.probe_gen, fixes = 0, k = k, fix_key = fix_key, touch = role_touch,
+        drop = pdrop, dz0 = tz - fr.pz, -- for moving group emotes: root height above the feet, height vs yours
+        min_dist = (tonumber(role.min_dist) or 0.0) * k, rh = rh0, ankle0 = ankle0, rh_adj = 0.0 }
+    local placed = vx.partner_place(h, p)
+    local psh_z = vx.shoulder_z(h)
+    if fr.sh_z and psh_z then
+        p.dh_z = math.clamp((fr.sh_z :: number) - (psh_z :: number), -0.35, 0.35)
+    else
+        p.dh_z = math.clamp((fr.size - psize) * 1.45, -0.35, 0.35)
+    end
+    local ed, eh = vx.partner_error(h, p)
+    vise.log(TAG .. string.format(
+        "group partner %d (%s): player (%.2f, %.2f) heading %.0f size %.2f -> spot (%.2f, %.2f, z %+.2f) heading %.0f size %.2f (spacing x%.2f); was (%.2f, %.2f), now %.2f m / %.0f deg off%s",
+        i, partner_clip, fr.px, fr.py, math.deg(fr.hd), fr.size, tx, ty, tz - fr.pz, math.deg(th), psize, k, ox or 0, oy or 0, ed, eh,
+        if placed then "" else " (TELEPORT FAILED)"))
+    call("TASK::TASK_STAND_STILL", "h,i32->", h, -1)
+    set_ik_enabled(h, false)
+    if moving then
+        -- you are walking: straight into the walk, carried by group_move_tick (never frozen meanwhile)
+        p.freeze_at = math.huge
+        p.mv_t = 0.0
+        call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", h, true)
+        pose_play(h, partner_clip .. "_move", { sync = "1", sync_clip = sync_clip .. "_move", fixed_facing = "1" })
+    else
+        pose_play(h, partner_clip, { sync = "1", sync_clip = sync_clip, fixed_facing = "1" })
+    end
+    vx.partners[h] = p
+    table.insert(vx.partner_list, h)
+end
+
+function vx.prune_guest_list()
+    if not vx.left_party then
+        return
+    end
+    vx.left_party = false
+    local kept = {}
+    for _, gh in ipairs(guest_list) do
+        if guests[gh] then
+            table.insert(kept, gh)
+        end
+    end
+    guest_list = kept
+    ui.sync_count = #guest_list
+end
+
+function vx.group_start(ped: string, emote)
+    local pclip, jdir = vx.group_player_clip, vx.group_jl_dir
+    vx.group_release()
+    vx.group_player_clip, vx.group_jl_dir = pclip, jdir
+    local roles = emote.group
+    if type(roles) ~= "table" or #roles == 0 or not pose_usable(emote) then
+        return
+    end
+    local fr = vx.group_frame(ped)
+    if not fr then
+        return
+    end
+    vx.group_fr = fr
+    vx.partner_emote = emote
+    vx.group_fill_at = sync_clock + 0.6
+    local cands = vx.group_candidates(ped, fr.px, fr.py, fr.pz)
+    if #cands == 0 and settings.group_wait_toast then
+        toast(`{emote.label}: nobody within {vx.GROUP_RADIUS} m yet`)
+    end
+    for i = 1, math.min(#roles, #cands) do
+        vx.partner_add(emote, fr, i, cands[i].h)
+    end
+    vx.prune_guest_list()
+    vise.log(TAG .. `group emote {emote.pose}: {#vx.partner_list} of {#roles} partner role(s) filled ({#cands} within {vx.GROUP_RADIUS} m)`)
+end
+
+-- looping group emotes: people who come close later take the free roles, in time with everyone
+function vx.group_fill(ped: string)
+    local emote = vx.partner_emote
+    if not emote or current ~= emote or not emote.loop or not vx.group_fr or sync_clock < (vx.group_fill_at or 0) then
+        return
+    end
+    -- walking emotes (Toony Stride): people you walk past join the line while you walk, like in Fortnite
+    local moving_join = walking and emote.walk == true
+    if (vx.group_moving or walking) and not moving_join then
+        return
+    end
+    vx.group_fill_at = sync_clock + (if moving_join then 0.3 else 0.6)
+    local roles = emote.group
+    if #vx.partner_list >= #roles then
+        return
+    end
+    local used = {}
+    for _, h in ipairs(vx.partner_list) do
+        used[vx.partners[h].role] = true
+    end
+    local fr = vx.group_fr
+    if moving_join then
+        -- spots behind where you are now (the line then settles onto your path)
+        fr = vx.group_frame(ped) or fr
+    end
+    local added = 0
+    for _, c in ipairs(vx.group_candidates(ped, fr.px, fr.py, fr.pz)) do
+        if not vx.partners[c.h] then
+            local free = nil
+            for i = 1, #roles do
+                if not used[i] then
+                    free = i
+                    break
+                end
+            end
+            if not free then
+                break
+            end
+            used[free] = true
+            vx.partner_add(emote, fr, free, c.h, moving_join)
+            added += 1
+        end
+    end
+    if added > 0 then
+        vx.prune_guest_list()
+        if moving_join and not vx.group_moving then
+            -- you were walking alone: the group walks from now on
+            vx.group_moving = true
+            vx.trail = nil
+        end
+        vise.log(TAG .. `group emote {emote.pose}: {added} more joined ({#vx.partner_list} of {#roles} roles){if moving_join then " while walking" else ""}`)
+    end
+end
+
+-- Hands that should touch (catalog `touch` on a role): during the contact window the real hand bones of you
+-- and the partner are compared with the gap the Fortnite animation has there (scaled to both bodies), and
+-- the partner slides a few cm at a time until they meet. What it learns is kept for the next plays of the
+-- emote (placed right from the start). learn_only contacts (an instant, like a high five slap) never move
+-- the partner mid-move: they only teach the next play. Only the partner's spot changes: no bone is touched.
+vx.touch_fix = {}
+vx.touch_learn = {}
+vx.TOUCH_MAX = 0.45 -- the most a role is ever moved from its catalog spot (metres)
+function vx.touch_gap(gap, t: number): (number?, number?)
+    local n = #gap
+    if n == 0 then
+        return nil
+    end
+    if t <= gap[1][1] then
+        return gap[1][2], gap[1][3]
+    end
+    for j = 2, n do
+        local b = gap[j]
+        if t <= b[1] then
+            local a = gap[j - 1]
+            local u = (t - a[1]) / math.max(b[1] - a[1], 1e-3)
+            return a[2] + (b[2] - a[2]) * u, a[3] + (b[3] - a[3]) * u
+        end
+    end
+    return gap[n][2], gap[n][3]
+end
+
+-- Parses a probe_contact `pts` timeline string into samples in each ped's canonical body frame.
+function vx.parse_probe_pts(pts_str: string?)
+    local out = {}
+    if type(pts_str) ~= "string" or pts_str == "" then
+        return out
+    end
+    for item in string.gmatch(pts_str, "[^;]+") do
+        local vals = {}
+        for v in string.gmatch(item, "[^,]+") do
+            table.insert(vals, tonumber(v))
+        end
+        if #vals >= 19 then
+            table.insert(out, {
+                t = vals[1],
+                ax = vals[2], ay = vals[3], az = vals[4],
+                bx = vals[5], by = vals[6], bz = vals[7],
+                sax = vals[8], say = vals[9], saz = vals[10],
+                sbx = vals[11], sby = vals[12], sbz = vals[13],
+                wax = vals[14], way = vals[15], waz = vals[16],
+                wbx = vals[17], wby = vals[18], wbz = vals[19],
+            })
+        elseif #vals >= 13 then
+            table.insert(out, {
+                t = vals[1],
+                ax = vals[2], ay = vals[3], az = vals[4],
+                bx = vals[5], by = vals[6], bz = vals[7],
+                sax = vals[8], say = vals[9], saz = vals[10],
+                sbx = vals[11], sby = vals[12], sbz = vals[13],
+                wax = vals[2], way = vals[3], waz = vals[4],
+                wbx = vals[5], wby = vals[6], wbz = vals[7],
+            })
+        end
+    end
+    return out
+end
+
+function vx.parse_reach_pair(s: string?): (number, number)
+    if type(s) ~= "string" or s == "" then
+        return 0.0, 0.0
+    end
+    local a, b = string.match(s, "^([^,]+),([^,]+)$")
+    return tonumber(a) or 0.0, tonumber(b) or 0.0
+end
+
+-- Clamps wrist offset (vx, vy, vz) relative to shoulder socket inside [rmin, rmax] (matching C++ hand_ik).
+function vx.clamp_to_reach(wx: number, wy: number, wz: number, rmin: number, rmax: number): (number, number, number)
+    if rmax <= 0.05 then
+        return wx, wy, wz
+    end
+    local d = math.sqrt(wx * wx + wy * wy + wz * wz)
+    if d < 1e-4 then
+        return wx, wy, wz
+    end
+    if d > rmax then
+        local k = rmax / d
+        return wx * k, wy * k, wz * k
+    elseif rmin > 0.0 and d < rmin then
+        local k = rmin / d
+        return wx * k, wy * k, wz * k
+    end
+    return wx, wy, wz
+end
+
+-- Reach-aware 50/50 split of world-space hand delta (dx, dy, dz) between ped A (leader) and ped B (partner).
+-- If one ped's arm hits its real spherical reach shell around its shoulder, the leftover residual transfers
+-- automatically to the other ped so hands still meet accurately on tall/short or straight-arm pairs.
+function vx.split_reach(
+    dx: number, dy: number, dz: number,
+    awx: number, awy: number, awz: number, armin: number, armax: number,
+    bwx: number, bwy: number, bwz: number, brmin: number, brmax: number
+): (number, number, number, number, number, number, number, number)
+    -- Weight slightly by available arm-reach slack (capped near 50/50) so on fixed-height pairs
+    -- like Jason <-> Lucia the longer/bent arm smoothly helps before the shorter arm locks out.
+    local wa = 0.5
+    if armax > 0.05 and brmax > 0.05 then
+        local la = math.sqrt(awx * awx + awy * awy + awz * awz)
+        local lb = math.sqrt(bwx * bwx + bwy * bwy + bwz * bwz)
+        local sa = math.max(0.025, armax - la)
+        local sb = math.max(0.025, brmax - lb)
+        wa = math.clamp(sa / (sa + sb), 0.38, 0.62)
+    end
+    local wb = 1.0 - wa
+    local ax, ay, az = -wa * dx, -wa * dy, -wa * dz
+    local bx, by, bz = wb * dx, wb * dy, wb * dz
+    if armax <= 0.05 and brmax <= 0.05 then
+        return ax, ay, az, bx, by, bz, 0.0, 0.0
+    end
+    local moved = 0.0
+    for _ = 1, 3 do
+        -- Clamp A to its real shoulder reach, push leftover onto B
+        local cax, cay, caz = vx.clamp_to_reach(awx + ax, awy + ay, awz + az, armin, armax)
+        local nax, nay, naz = cax - awx, cay - awy, caz - awz
+        local rax, ray, raz = nax - ax, nay - ay, naz - az
+        if rax * rax + ray * ray + raz * raz > 1e-6 then
+            ax, ay, az = nax, nay, naz
+            bx += rax
+            by += ray
+            bz += raz
+            moved = math.max(moved, math.sqrt(rax * rax + ray * ray + raz * raz))
+        end
+        -- Clamp B to its real shoulder reach, push leftover onto A
+        local cbx, cby, cbz = vx.clamp_to_reach(bwx + bx, bwy + by, bwz + bz, brmin, brmax)
+        local nbx, nby, nbz = cbx - bwx, cby - bwy, cbz - bwz
+        local rbx, rby, rbz = nbx - bx, nby - by, nbz - bz
+        if rbx * rbx + rby * rby + rbz * rbz > 1e-6 then
+            bx, by, bz = nbx, nby, nbz
+            ax += rbx
+            ay += rby
+            az += rbz
+            moved = math.max(moved, math.sqrt(rbx * rbx + rby * rby + rbz * rbz))
+        end
+    end
+    -- Final safety clamp on A & compute true remaining unreachable gap (0.000m when both arms meet!)
+    local fax, fay, faz = vx.clamp_to_reach(awx + ax, awy + ay, awz + az, armin, armax)
+    ax, ay, az = fax - awx, fay - awy, faz - awz
+    local err_x = (bx - ax) - dx
+    local err_y = (by - ay) - dy
+    local err_z = (bz - az) - dz
+    local unreach = math.sqrt(err_x * err_x + err_y * err_y + err_z * err_z)
+    return ax, ay, az, bx, by, bz, moved, unreach
+end
+
+-- Pre-warms all group emote partner/solo clips into the plugin's RAM LRU cache (zero hitch on join).
+vx.group_preloaded = false
+function vx.preload_group_clips(extra: string?)
+    if not pose.ready then
+        return
+    end
+    local names = {}
+    local seen = {}
+    local function add(n: string?)
+        if type(n) == "string" and n ~= "" and not seen[n] then
+            seen[n] = true
+            table.insert(names, n)
+        end
+    end
+    if extra then
+        add(extra)
+    end
+    for _, em in ipairs(all_emotes) do
+        if type(em.group) == "table" and #em.group > 0 then
+            add(em.pose)
+            add(em.solo)
+            for _, role in ipairs(em.group) do
+                add(role.clip)
+            end
+            if type(em.jl_clips) == "table" then
+                for _, pair in pairs(em.jl_clips) do
+                    if type(pair) == "table" then
+                        add(pair.player)
+                        add(pair.partner)
+                    end
+                end
+            end
+        end
+    end
+    if #names > 0 then
+        pcall(vise.events.emit, "vi_emotes:pose", { cmd = "preload", clips = table.concat(names, ",") })
+    end
+end
+
+-- Recomputes the exact pre-calculated 3D reach-aware arm IK timeline curves for every contact window
+-- of partner `h` from the cached offline FK probe curves and both peds' settled world coords.
+function vx.probe_recompute_ik(ped: string, h: string, p, fr, just_placed: boolean?): (number, number)
+    if not p or not p.touch or not fr then
+        return 0.0, 0.0
+    end
+    local cur_px, cur_py, cur_pz = coords(ped)
+    local cur_hx, cur_hy, cur_hz = coords(h)
+    local lpx = cur_px or fr.px
+    local lpy = (cur_py :: number?) or fr.py
+    local lpz = (cur_pz :: number?) or fr.pz
+    local phx = if just_placed then p.tx else (cur_hx or p.tx)
+    local phy = if just_placed then p.ty else ((cur_hy :: number?) or p.ty)
+    local phz = if just_placed then p.tz else ((cur_hz :: number?) or p.tz)
+    local lfx, lfy, lrx, lry = vx.ped_basis(ped, fr.fx, fr.fy)
+    local pfx, pfy, prx, pry = vx.ped_basis(h, p.fx or fr.fx, p.fy or fr.fy)
+    local max_redist = 0.0
+    local max_unreach = 0.0
+    for ti, tc in ipairs(p.touch) do
+        local pr = p.probes[ti]
+        if pr and pr.pts and #pr.pts > 0 then
+            local st = p.ik[ti] or { x = 0.0, y = 0.0, z = 0.0, active = false, curve = {} }
+            local curve = {}
+            local mid_i = math.max(1, math.ceil(#pr.pts * 0.5))
+            local gap_tbl = tc.gap
+            local ez_val = tc.ez or 0.0
+            local g_scale = if tc.exact_gap then 1.0 else p.k
+            if tc.nose and p.nose_gap then
+                gap_tbl = p.nose_gap
+                ez_val = p.nose_ez
+                g_scale = 1.0
+            elseif p.jl_dir == "J2L" and tc.gap_j2l then
+                gap_tbl = tc.gap_j2l
+                if tc.ez_j2l ~= nil then
+                    ez_val = tc.ez_j2l
+                end
+                g_scale = 1.0
+            elseif p.jl_dir == "L2J" and tc.gap_l2j then
+                gap_tbl = tc.gap_l2j
+                if tc.ez_l2j ~= nil then
+                    ez_val = tc.ez_l2j
+                end
+                g_scale = 1.0
+            end
+            local raw_d = {}
+            local sum_dx, sum_dy, sum_dz = 0.0, 0.0, 0.0
+            for k, pt in ipairs(pr.pts) do
+                local dx, dy, dz = 0.0, 0.0, 0.0
+                if tc.height_only then
+                    dz = math.clamp((lpz + pt.az) - (phz + pt.bz), -0.60, 0.60)
+                else
+                    local la_wx = lrx * pt.ax + lfx * pt.ay
+                    local la_wy = lry * pt.ax + lfy * pt.ay
+                    local pb_wx = prx * pt.bx + pfx * pt.by
+                    local pb_wy = pry * pt.bx + pfy * pt.by
+                    local ef, er = vx.touch_gap(gap_tbl, pt.t)
+                    local gw_x = (lfx * (ef or 0.0) + lrx * (er or 0.0)) * g_scale
+                    local gw_y = (lfy * (ef or 0.0) + lry * (er or 0.0)) * g_scale
+                    local gw_z = ez_val * g_scale
+                    dx = math.clamp((lpx + la_wx) - (phx + pb_wx) - gw_x, -0.45, 0.45)
+                    dy = math.clamp((lpy + la_wy) - (phy + pb_wy) - gw_y, -0.45, 0.45)
+                    dz = math.clamp((lpz + pt.az) - (phz + pt.bz) - gw_z, -0.60, 0.60)
+                end
+                raw_d[k] = { dx = dx, dy = dy, dz = dz }
+                sum_dx += dx
+                sum_dy += dy
+                sum_dz += dz
+            end
+            local avg_dx = sum_dx / #pr.pts
+            local avg_dy = sum_dy / #pr.pts
+            local avg_dz = sum_dz / #pr.pts
+            for k, pt in ipairs(pr.pts) do
+                local dx = if tc.avg_delta then avg_dx else raw_d[k].dx
+                local dy = if tc.avg_delta then avg_dy else raw_d[k].dy
+                local dz = if tc.avg_delta then avg_dz else raw_d[k].dz
+                -- Exact shoulder->WRIST vectors in world space (even when probing a fingertip like
+                -- Fusion! Hah!! SKEL_*_Finger13) so reach-aware redistribution matches C++ hand_ik() to <1mm.
+                local aw_x = lrx * (pt.wax - pt.sax) + lfx * (pt.way - pt.say)
+                local aw_y = lry * (pt.wax - pt.sax) + lfy * (pt.way - pt.say)
+                local aw_z = pt.waz - pt.saz
+                local bw_x = prx * (pt.wbx - pt.sbx) + pfx * (pt.wby - pt.sby)
+                local bw_y = pry * (pt.wbx - pt.sbx) + pfy * (pt.wby - pt.sby)
+                local bw_z = pt.wbz - pt.sbz
+                local lax, lay, laz, pbx, pby, pbz, redist, unreach = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+                if tc.one_sided == "a" then
+                    local cax, cay, caz = vx.clamp_to_reach(aw_x - dx, aw_y - dy, aw_z - dz, pr.armin or 0.0, pr.armax or 0.0)
+                    lax, lay, laz = cax - aw_x, cay - aw_y, caz - aw_z
+                    local ex, ey, ez = lax + dx, lay + dy, laz + dz
+                    unreach = math.sqrt(ex * ex + ey * ey + ez * ez)
+                elseif tc.one_sided == "b" then
+                    local cbx, cby, cbz = vx.clamp_to_reach(bw_x + dx, bw_y + dy, bw_z + dz, pr.brmin or 0.0, pr.brmax or 0.0)
+                    pbx, pby, pbz = cbx - bw_x, cby - bw_y, cbz - bw_z
+                    local ex, ey, ez = pbx - dx, pby - dy, pbz - dz
+                    unreach = math.sqrt(ex * ex + ey * ey + ez * ez)
+                else
+                    lax, lay, laz, pbx, pby, pbz, redist, unreach = vx.split_reach(
+                        dx, dy, dz,
+                        aw_x, aw_y, aw_z, pr.armin or 0.0, pr.armax or 0.0,
+                        bw_x, bw_y, bw_z, pr.brmin or 0.0, pr.brmax or 0.0
+                    )
+                end
+                if redist > max_redist then
+                    max_redist = redist
+                end
+                if unreach > max_unreach then
+                    max_unreach = unreach
+                end
+                table.insert(curve, {
+                    t = pt.t,
+                    lax = lax, lay = lay, laz = laz,
+                    pbx = pbx, pby = pby, pbz = pbz,
+                })
+                if k == mid_i then
+                    st.x = dx
+                    st.y = dy
+                    st.z = dz
+                end
+            end
+            st.curve = curve
+            p.ik[ti] = st
+        end
+    end
+    return max_redist, max_unreach
+end
+
+-- Linearly interpolates pre-calculated (la, pb) IK vectors along the contact curve at clip time `ct`.
+function vx.eval_probe_ik(st, ct: number): (number, number, number, number, number, number)
+    local curve = st and st.curve
+    if not curve or #curve == 0 then
+        local x, y, z = (st and st.x) or 0.0, (st and st.y) or 0.0, (st and st.z) or 0.0
+        return -0.5 * x, -0.5 * y, -0.5 * z, 0.5 * x, 0.5 * y, 0.5 * z
+    end
+    local n = #curve
+    if n == 1 or ct <= curve[1].t then
+        local c = curve[1]
+        return c.lax, c.lay, c.laz, c.pbx, c.pby, c.pbz
+    end
+    if ct >= curve[n].t then
+        local c = curve[n]
+        return c.lax, c.lay, c.laz, c.pbx, c.pby, c.pbz
+    end
+    for k = 2, n do
+        local b = curve[k]
+        if ct <= b.t then
+            local a = curve[k - 1]
+            local u = (ct - a.t) / math.max(b.t - a.t, 1e-4)
+            return a.lax + (b.lax - a.lax) * u,
+                   a.lay + (b.lay - a.lay) * u,
+                   a.laz + (b.laz - a.laz) * u,
+                   a.pbx + (b.pbx - a.pbx) * u,
+                   a.pby + (b.pby - a.pby) * u,
+                   a.pbz + (b.pbz - a.pbz) * u
+        end
+    end
+    local c = curve[n]
+    return c.lax, c.lay, c.laz, c.pbx, c.pby, c.pbz
+end
+
+-- Boop!: where the partner's nose tip really is, from its own face. The Fortnite gap puts the fingertip at the
+-- height of the head bone, which on GTA faces is the mouth / chin (the GTA head bone sits at the top of the neck).
+-- With the eye bones (FB_L/R_Eye_000) the nose tip is 3 cm in front of the eyeballs' centre and 4 cm below it;
+-- without them, a typical GTA face: 10.5 cm in front of the head bone and 4 cm above it. Turned into the touch's
+-- gap (fingertip bone = SKEL_R_Finger13, the last joint, 2 cm short of the tip) in your frame, in real metres.
+function vx.nose_target(h: string, p, tc, pfx: number, pfy: number, prx: number, pry: number)
+    local nf, nr, nu, src = 0.105, 0.0, 0.04, "default face"
+    local hx, hy, hz = vx.bone_at(h, "SKEL_Head")
+    local lx, ly, lz = vx.bone_at(h, "FB_L_Eye_000")
+    local rx, ry, rz = vx.bone_at(h, "FB_R_Eye_000")
+    if hx and lx and rx then
+        local dx = (lx + rx) * 0.5 - hx
+        local dy = ((ly :: number) + (ry :: number)) * 0.5 - (hy :: number)
+        local dz = ((lz :: number) + (rz :: number)) * 0.5 - (hz :: number)
+        local f = dx * pfx + dy * pfy + 0.03
+        local r = dx * prx + dy * pry
+        local u = dz - 0.04
+        if f > 0.03 and f < 0.22 and math.abs(r) < 0.05 and u > -0.06 and u < 0.16 then
+            nf, nr, nu, src = f, r, u, "eyes"
+        else
+            src = string.format("eyes odd (%.3f, %.3f, %.3f), default face", f, r, u)
+        end
+    end
+    -- partner faces you: its forward is your backward, its right your left
+    local t = tc.t_probe or tc.t0 or 0.0
+    p.nose_gap = { { t, -nf - 0.02, -nr } }
+    p.nose_ez = nu
+    vise.log(TAG .. string.format("group nose %s: tip %.3f fwd / %+.3f right / %+.3f up of the head bone (%s)",
+        tostring(p.fix_key), nf, nr, nu, src))
+end
+
+-- Runs on frame 1 (~33 ms after start, during blend-in): asks vi-emotes-pose.asi for exact multi-keyframe
+-- offline FK timelines + arm reach shells on both real GTA VI skeletons, places the partner ONCE at the
+-- exact millimeter, and builds smooth reach-aware open-loop 3D arm IK curves.
+function vx.probe_partner(ped: string, h: string, p, fr)
+    if p.probe_done or not p.touch or not pose.ready or #ped ~= 16 or #h ~= 16 then
+        return
+    end
+    p.probe_tries += 1
+    if p.probe_tries > 45 then
+        p.probe_done = true
+        return
+    end
+    local all_ok = true
+    for ti, tc in ipairs(p.touch) do
+        if not p.probes[ti] then
+            local t0 = tc.t0 or (tc.t_probe or 0.0)
+            local t1 = tc.t1 or t0
+            local span = math.max(0.0, t1 - t0)
+            -- a sample every 0.08 s of the contact (a handshake goes up and down: 3 samples cut through it). The
+            -- plugin answers at most 8 per request, so long contacts are asked in pieces on the same spacing.
+            local n_pts = if span <= 0.05 then 1 else math.clamp(math.ceil(span / 0.08) + 1, 2, 64)
+            local t_p = tc.t_probe or ((t0 + t1) * 0.5)
+            local pts = {}
+            local res = nil
+            local ok_all = true
+            local j0 = 0
+            while j0 < n_pts do
+                local j1 = math.min(n_pts - 1, j0 + 7)
+                local req = `{p.fix_key}:{ti}:{p.probe_gen}:{j0}`
+                vx.probe_results[req] = nil
+                local ta = if n_pts > 1 then t0 + span * j0 / (n_pts - 1) else t_p
+                local tb = if n_pts > 1 then t0 + span * j1 / (n_pts - 1) else t_p
+                local payload = {
+                    cmd = "probe_contact",
+                    req = req,
+                    ped_a = hex_handle(ped),
+                    ped_b = hex_handle(h),
+                    bone_a = tc.a,
+                    bone_b = tc.b,
+                    t = string.format("%.3f", ta),
+                }
+                if j1 > j0 then
+                    payload.t0 = string.format("%.3f", ta)
+                    payload.t1 = string.format("%.3f", tb)
+                    payload.n = tostring(j1 - j0 + 1)
+                end
+                pcall(vise.events.emit, "vi_emotes:pose", payload)
+                local r = vx.probe_results[req]
+                vx.probe_results[req] = nil
+                if not r or r.ready ~= "1" then
+                    ok_all = false
+                    break
+                end
+                res = r
+                local part = vx.parse_probe_pts(r.pts)
+                if #part == 0 then
+                    local ax, ay, az = tonumber(r.ax), tonumber(r.ay), tonumber(r.az)
+                    local bx, by, bz = tonumber(r.bx), tonumber(r.by), tonumber(r.bz)
+                    if ax and ay and az and bx and by and bz then
+                        part = { { t = ta, ax = ax, ay = ay, az = az, bx = bx, by = by, bz = bz,
+                                   sax = ax, say = ay, saz = az, sbx = bx, sby = by, sbz = bz,
+                                   wax = ax, way = ay, waz = az, wbx = bx, wby = by, wbz = bz } }
+                    end
+                end
+                for _, pt in ipairs(part) do
+                    table.insert(pts, pt)
+                end
+                j0 = j1 + 1
+            end
+            if ok_all and res and #pts > 0 then
+                local armin, armax = vx.parse_reach_pair(res.ra)
+                local brmin, brmax = vx.parse_reach_pair(res.rb)
+                p.skel_a = tonumber(res.sa) or 0
+                p.skel_b = tonumber(res.sb) or 0
+                p.probes[ti] = { pts = pts, t_mid = t_p, armin = armin, armax = armax, brmin = brmin, brmax = brmax }
+            else
+                all_ok = false
+            end
+        end
+    end
+    if not all_ok then
+        return
+    end
+    p.probe_done = true
+    -- Place partner ONCE using live leader position/basis and the average of all overlapping samples in
+    -- the primary contact window (so dual-hand emotes like Feel It & Fusion! Hah!! center both hands).
+    local cur_px, cur_py = coords(ped)
+    local lpx = cur_px or fr.px
+    local lpy = (cur_py :: number?) or fr.py
+    local lfx, lfy, lrx, lry = vx.ped_basis(ped, fr.fx, fr.fy)
+    local pfx, pfy, prx, pry = vx.ped_basis(h, p.fx or fr.fx, p.fy or fr.fy)
+    for _, tc in ipairs(p.touch) do
+        if tc.nose and not p.nose_gap then
+            vx.nose_target(h, p, tc, pfx, pfy, prx, pry)
+        end
+    end
+    local shift_f, shift_r = 0.0, 0.0
+    local primary_t: number? = nil
+    local sum_x, sum_y, cnt_p = 0.0, 0.0, 0
+    local total_pts = 0
+    for ti, tc in ipairs(p.touch) do
+        local pr = p.probes[ti]
+        if pr and pr.pts then
+            total_pts += #pr.pts
+            if not tc.height_only and (not tc.one_sided or tc.place) then
+                if primary_t == nil then
+                    primary_t = pr.t_mid
+                end
+                if math.abs(pr.t_mid - (primary_t :: number)) <= 0.25 then
+                    for _, pt in ipairs(pr.pts) do
+                        local la_wx = lrx * pt.ax + lfx * pt.ay
+                        local la_wy = lry * pt.ax + lfy * pt.ay
+                        local pb_wx = prx * pt.bx + pfx * pt.by
+                        local pb_wy = pry * pt.bx + pfy * pt.by
+                        local use_nose = tc.nose and p.nose_gap
+                        local ef, er = vx.touch_gap(if use_nose then p.nose_gap else tc.gap, pt.t)
+                        local gs = if use_nose then 1.0 else p.k
+                        local gw_x = (lfx * (ef or 0.0) + lrx * (er or 0.0)) * gs
+                        local gw_y = (lfy * (ef or 0.0) + lry * (er or 0.0)) * gs
+                        sum_x += lpx + la_wx - pb_wx - gw_x
+                        sum_y += lpy + la_wy - pb_wy - gw_y
+                        cnt_p += 1
+                    end
+                end
+            end
+        end
+    end
+    local did_place = false
+    -- the spot the contacts alone ask for (right, fwd of the leader): logged for calibrating JL_FIXED
+    local dyn_r, dyn_f = 0.0, 0.0
+    if cnt_p > 0 then
+        local ddx, ddy = sum_x / cnt_p - lpx, sum_y / cnt_p - lpy
+        dyn_r = ddx * lrx + ddy * lry
+        dyn_f = ddx * lfx + ddy * lfy
+    end
+    -- Verify exact Jason <-> Lucia protagonist pair via entity model hash (outfit-invariant).
+    -- When locked to a fixed J+L spot, keep (p.tx, p.ty) untouched (zero frame-1/2 teleport!) and
+    -- only compute the exact multi-keyframe hand_ik curve for current ground slope / fixed Δz.
+    local jl_dir = vx.jl_dir_from_peds(ped, h, fr.size, p.psize, p.skel_a, p.skel_b)
+    p.jl_dir = jl_dir
+    local jl_spot = if jl_dir then vx.JL_FIXED[`{p.fix_key}:{jl_dir}`] else nil
+    if jl_spot then
+        local want_tx = lpx + lrx * jl_spot.x + lfx * jl_spot.y
+        local want_ty = lpy + lry * jl_spot.x + lfy * jl_spot.y
+        shift_f = (want_tx - p.tx) * lfx + (want_ty - p.ty) * lfy
+        shift_r = (want_tx - p.tx) * lrx + (want_ty - p.ty) * lry
+        if math.abs(want_tx - p.tx) > 0.002 or math.abs(want_ty - p.ty) > 0.002 then
+            p.tx = want_tx
+            p.ty = want_ty
+            did_place = true
+        end
+        p.jl_locked = true
+    elseif p.jl_locked then
+        -- Frame-0 heuristic matched but model/rig verification says not J+L: fall back to dynamic!
+        p.jl_locked = false
+    end
+    if not p.jl_locked and cnt_p > 0 then
+        local want_tx = sum_x / cnt_p
+        local want_ty = sum_y / cnt_p
+        local sdx, sdy = want_tx - p.tx_base, want_ty - p.ty_base
+        local sm = math.sqrt(sdx * sdx + sdy * sdy)
+        if sm > 0.65 then
+            want_tx = p.tx_base + sdx / sm * 0.65
+            want_ty = p.ty_base + sdy / sm * 0.65
+        end
+        -- the role's min_dist: never closer to you than that (the arms reach the rest, hand IK)
+        local md = p.min_dist or 0.0
+        if md > 0 then
+            local mx, my = want_tx - lpx, want_ty - lpy
+            local ml = math.sqrt(mx * mx + my * my)
+            if ml < md and ml > 1e-3 then
+                want_tx = lpx + mx / ml * md
+                want_ty = lpy + my / ml * md
+            end
+        end
+        shift_f = (want_tx - p.tx) * lfx + (want_ty - p.ty) * lfy
+        shift_r = (want_tx - p.tx) * lrx + (want_ty - p.ty) * lry
+        if math.abs(want_tx - p.tx) > 0.002 or math.abs(want_ty - p.ty) > 0.002 then
+            p.tx = want_tx
+            p.ty = want_ty
+            did_place = true
+        end
+    end
+    -- Reach-closure refinement (Pythagoras fix for dynamic NPC pairs):
+    -- if a height delta leaves ANY contact unreachable inside both arms' spherical shells, pull the
+    -- partner smoothly inward up to 0.18m until residual reaches 0.0mm.
+    local max_redist, max_unreach = vx.probe_recompute_ik(ped, h, p, fr, did_place)
+    if cnt_p > 0 and max_unreach > 0.002 then
+        local closed = 0.0
+        for _ = 1, 12 do
+            if max_unreach <= 0.002 or closed >= 0.18 then
+                break
+            end
+            local rx_v, ry_v = lpx - p.tx, lpy - p.ty
+            local rl = math.sqrt(rx_v * rx_v + ry_v * ry_v)
+            local floor_d = math.max(0.20, p.min_dist or 0.0)
+            if rl <= floor_d + 1e-3 then
+                break
+            end
+            local step_in = math.min(0.02, max_unreach * 0.65, 0.18 - closed, rl - floor_d)
+            p.tx += rx_v / rl * step_in
+            p.ty += ry_v / rl * step_in
+            closed += step_in
+            did_place = true
+            max_redist, max_unreach = vx.probe_recompute_ik(ped, h, p, fr, true)
+        end
+    end
+    if did_place then
+        vx.partner_place(h, p)
+    end
+    local dz_parts = {}
+    for ti = 1, math.min(#p.touch, 4) do
+        local st = p.ik[ti]
+        table.insert(dz_parts, string.format("%+.2f", if st then st.z else 0.0))
+    end
+    local pair_tag = if jl_dir then `FIXED-{jl_dir}({p.skel_a}/{p.skel_b})` else `{p.skel_a or 0}/{p.skel_b or 0}`
+    vise.log(TAG .. string.format(
+        "group probe %s [%s]: pre-placed (fwd %+.2fm, right %+.2fm), %d pts, dz %sm (redist %.2fm, err %.1fmm, tries=%d)%s",
+        p.fix_key, pair_tag, shift_f, shift_r, total_pts,
+        table.concat(dz_parts, "/"), max_redist, max_unreach * 1000.0, p.probe_tries,
+        if cnt_p > 0 then string.format(", dyn spot (%.3f, %.3f)", dyn_r, dyn_f) else ""))
+end
+
+function vx.touch_tick(ped: string, _step: number)
+    local emote = vx.partner_emote
+    local fr = vx.group_fr
+    if not emote or current ~= emote or not fr or #vx.partner_list == 0 then
+        return
+    end
+    -- the clip time the plugin is at (looping emotes repeat from the end of the intro)
+    local ct = current_t
+    if emote.loop and emote.loop_s > 0 and ct > emote.intro_s then
+        ct = emote.intro_s + (ct - emote.intro_s) % emote.loop_s
+    end
+    local lfx, lfy, lrx, lry = vx.ped_basis(ped, fr.fx, fr.fy)
+    local leader_cmd: { [string]: { dr: number, df: number, dz: number, w: number } } = {}
+    local leader_clr: { [string]: boolean } = {}
+    for _, h in ipairs(vx.partner_list) do
+        local p = vx.partners[h]
+        if p and p.touch then
+            if not p.probe_done then
+                vx.probe_partner(ped, h, p, fr)
+            end
+            local pfx, pfy, prx, pry = vx.ped_basis(h, p.fx or fr.fx, p.fy or fr.fy)
+            local part_cmd: { [string]: { dr: number, df: number, dz: number, w: number } } = {}
+            local part_clr: { [string]: boolean } = {}
+            for ti, tc in ipairs(p.touch) do
+                local lead = tc.lead or 0.35
+                local tail = tc.tail or 0.35
+                local sa = vx.bone_side(tc.a)
+                local sb = vx.bone_side(tc.b)
+                local st = p.ik[ti]
+                if not st then
+                    st = { x = 0.0, y = 0.0, z = if tc.one_sided then 0.0 else (p.dh_z or 0.0), active = false }
+                    p.ik[ti] = st
+                end
+                if ct >= tc.t0 - lead and ct <= tc.t1 + tail then
+                    local w = 1.0
+                    if ct < tc.t0 and lead > 1e-3 then
+                        local u = math.clamp((ct - (tc.t0 - lead)) / lead, 0.0, 1.0)
+                        w = u * u * (3.0 - 2.0 * u)
+                    elseif ct > tc.t1 and tail > 1e-3 then
+                        local u = math.clamp(1.0 - (ct - tc.t1) / tail, 0.0, 1.0)
+                        w = u * u * (3.0 - 2.0 * u)
+                    end
+                    -- Smooth deterministic open-loop timeline interpolation with reach-aware split.
+                    -- Arbitrate by highest weight per (ped, side) so overlapping/loop-wrapping windows
+                    -- never overwrite an active w=1 target with an exiting w=0 command.
+                    local lx, ly, lz, px_d, py_d, pz_d = vx.eval_probe_ik(st, ct)
+                    local mag = math.abs(lx) + math.abs(ly) + math.abs(lz) + math.abs(px_d) + math.abs(py_d) + math.abs(pz_d)
+                    if w > 1e-4 and mag > 0.004 then
+                        if sa then
+                            local prev = leader_cmd[sa]
+                            if not prev or w > prev.w then
+                                leader_cmd[sa] = { dr = lx * lrx + ly * lry, df = lx * lfx + ly * lfy, dz = lz, w = w }
+                            end
+                        end
+                        if sb then
+                            local prev = part_cmd[sb]
+                            if not prev or w > prev.w then
+                                part_cmd[sb] = { dr = px_d * prx + py_d * pry, df = px_d * pfx + py_d * pfy, dz = pz_d, w = w }
+                            end
+                        end
+                        st.active = true
+                    end
+                elseif st.active then
+                    if sa then
+                        leader_clr[sa] = true
+                    end
+                    if sb then
+                        part_clr[sb] = true
+                    end
+                    st.active = false
+                end
+            end
+            for side, cmd in pairs(part_cmd) do
+                vx.hand_ik_send(h, side, cmd.dr, cmd.df, cmd.dz, cmd.w)
+            end
+            for side in pairs(part_clr) do
+                if not part_cmd[side] then
+                    vx.hand_ik_send(h, side, 0.0, 0.0, 0.0, 0.0)
+                end
+            end
+        end
+    end
+    for side, cmd in pairs(leader_cmd) do
+        vx.hand_ik_send(ped, side, cmd.dr, cmd.df, cmd.dz, cmd.w)
+    end
+    for side in pairs(leader_clr) do
+        if not leader_cmd[side] then
+            vx.hand_ik_send(ped, side, 0.0, 0.0, 0.0, 0.0)
+        end
+    end
+end
+
+-- adds a correction (metres in your frame) to the role's learned fix, within TOUCH_MAX of the catalog spot;
+-- returns the part that was accepted
+function vx.touch_store(p, df: number, dr: number): (number, number)
+    local fix = vx.touch_fix[p.fix_key] or { f = 0, r = 0 }
+    local nf, nr = fix.f + df / p.k, fix.r + dr / p.k
+    local m = math.sqrt(nf * nf + nr * nr)
+    if m > vx.TOUCH_MAX then
+        nf, nr = nf / m * vx.TOUCH_MAX, nr / m * vx.TOUCH_MAX
+    end
+    local af, ar = (nf - fix.f) * p.k, (nr - fix.r) * p.k
+    fix.f, fix.r = nf, nr
+    vx.touch_fix[p.fix_key] = fix
+    return af, ar
+end
+
+function vx.touch_move(h: string, p, df: number, dr: number): (number, number)
+    local fr = vx.group_fr
+    local af, ar = vx.touch_store(p, df, dr)
+    if af == 0 and ar == 0 then
+        return 0, 0
+    end
+    p.tx += fr.fx * af + fr.rx * ar
+    p.ty += fr.fy * af + fr.ry * ar
+    vx.partner_place(h, p)
+    return af, ar
+end
+
+-- one-shot group emotes (hug, high five...): the player holds the waiting pose until someone is close,
+-- then the emote starts again with that person (like Fortnite's group emote request)
+vx.group_waiting = nil
+function vx.group_wait_tick(ped: string)
+    local emote = vx.group_waiting
+    if not emote or current ~= emote then
+        vx.group_waiting = nil
+        return
+    end
+    if sync_clock < (vx.group_wait_at or 0) then
+        return
+    end
+    vx.group_wait_at = sync_clock + 0.3
+    local px, py, pz = coords(ped)
+    if px and #vx.group_candidates(ped, px, py :: number, pz :: number) > 0 then
+        vx.group_waiting = nil
+        enqueue({ kind = "play", emote = emote })
+    end
+end
+
+-- every 0.15 s while partners dance: hurt / gone / dragged away partners are let go, the rest held
+function vx.group_watch(ped: string?)
+    if #vx.partner_list == 0 then
+        return
+    end
+    local px, py, pz = nil, nil, nil
+    if ped then
+        px, py, pz = coords(ped)
+    end
+    for _, h in ipairs(table.clone(vx.partner_list)) do
+        local p = vx.partners[h]
+        if p then
+            local keep = exists(h) and not guest_hurt_or_dead(h, p)
+                and not in_vehicle(h) and not flag("PED::IS_PED_SWIMMING", h)
+            if keep and px then
+                local gx, gy, gz = coords(h)
+                if not gx then
+                    keep = false
+                else
+                    local dx, dy, dz = gx - px, (gy :: number) - (py :: number), (gz :: number) - (pz :: number)
+                    -- queue roles (trail) stand their place in the line behind you
+                    local lim = 6.0
+                    local em = vx.partner_emote
+                    local role = if em then em.group[p.role] else nil
+                    if role and role.trail then
+                        lim = math.max(6.0, -(tonumber(role.y) or 0) * p.k + 4.0)
+                    end
+                    keep = dx * dx + dy * dy + dz * dz <= lim * lim
+                end
+            end
+            if not keep then
+                vx.group_drop(h)
+            elseif vx.group_moving then
+                -- walking with you: group_move_tick carries it, only the pose lock is kept here
+                if guest_broke_state(h, { posed = true } :: any) then
+                    enforce_guest_lock(h, { posed = true, frozen = true } :: any)
+                else
+                    set_ik_enabled(h, false)
+                end
+            else
+                if not p.frozen and sync_clock >= p.freeze_at
+                    and (not flag("ENTITY::IS_ENTITY_IN_AIR", h) or sync_clock >= p.freeze_at + 1.2)
+                then
+                    local sx, sy, settled_z = coords(h)
+                    if settled_z and math.abs((settled_z :: number) - p.tz) <= 0.55 then
+                        p.tz = settled_z :: number
+                        -- the height physics settled it at above the ground: what a moving group emote keeps
+                        local g0 = vx.ground_z(sx :: number, sy :: number, settled_z :: number)
+                        if g0 and (settled_z :: number) - g0 > 0.6 and (settled_z :: number) - g0 < 1.4 then
+                            p.rh = (settled_z :: number) - g0
+                        end
+                    end
+                    level_upright(h)
+                    call("ENTITY::SET_ENTITY_HEADING", "h,f32->", h, p.heading)
+                    call("ENTITY::SET_ENTITY_VELOCITY", "h,v3->", h, 0.0, 0.0, 0.0)
+                    call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", h, true)
+                    p.frozen = true
+                    if ped and p.probe_done then
+                        vx.probe_recompute_ik(ped, h, p, vx.group_fr)
+                    end
+                end
+                -- something moved or turned it (AI, scenario exit, physics): back on its spot
+                local ed, eh = vx.partner_error(h, p)
+                if ed > 0.25 or math.abs(eh) > 8 then
+                    p.fixes += 1
+                    if p.fixes <= 5 or p.fixes % 50 == 0 then
+                        vise.log(TAG .. string.format("group partner %d off its spot by %.2f m / %.0f deg (fix #%d)", p.role, ed, eh, p.fixes))
+                    end
+                    vx.partner_place(h, p)
+                end
+                if guest_broke_state(h, { posed = true } :: any) then
+                    enforce_guest_lock(h, { posed = true, frozen = p.frozen } :: any)
+                else
+                    set_ik_enabled(h, false)
+                end
+            end
+        end
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Moving group emotes: Toony Stride and the 50-person Conga Line queue.
+-- Ported from VI-Emotes 2.0.1 (lib/vi_emotes_queue.luau). These functions
+-- share the group-emote state above (vx.partners, vx.partner_list,
+-- vx.partner_emote, vx.group_fr) and the emote/player state of this script.
+-- ---------------------------------------------------------------------------
+do
+    vx.group_moving = false
+    vx.group_settle_until = 0
+    vx.player_rh = nil
+    vx.MOVE_TAU = 0.12 -- s: how closely the partners follow their moving spots
+    vx.TRAIL_STEP = 0.08 -- m between trail points
+    vx.TRAIL_MAX = 900 -- points: 72 m of path, enough for a 50-person Toony Stride queue
+    vx.QUEUE_K = 0.97 -- queue (trail) spacing scale: Fortnite metres -> GTA, the same for every place in the line
+    vx.ANKLE_REF = 0.095 -- m: a GTA ankle bone above the ground when standing, when a ped's own is unknown
+
+    -- the lower of a ped's two ankle bones (world z); bone indices kept on p
+    function vx.foot_min_z(h: string, p): number?
+        local bl, br = if p then p.bi_l else nil, if p then p.bi_r else nil
+        if not bl then
+            local ok1, a = call("PED::GET_PED_BONE_INDEX", "h,u32->i32", h, vise.joaat("SKEL_L_Foot"))
+            local ok2, b = call("PED::GET_PED_BONE_INDEX", "h,u32->i32", h, vise.joaat("SKEL_R_Foot"))
+            if not ok1 or not ok2 or type(a) ~= "number" or type(b) ~= "number" or a < 0 or b < 0 then
+                return nil
+            end
+            bl, br = a, b
+            if p then
+                p.bi_l, p.bi_r = a, b
+            end
+        end
+        local oka, _, _, za = call("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "h,i32->v3", h, bl)
+        local okb, _, _, zb = call("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "h,i32->v3", h, br)
+        if not oka or not okb or type(za) ~= "number" or type(zb) ~= "number" or za == 0 or zb == 0 then
+            return nil
+        end
+        return math.min(za, zb)
+    end
+
+    -- the point `dist` metres back along the trail from (px, py), and the way the path runs there (people joining
+    -- a standing queue take their place in it, not a spot straight behind you)
+    function vx.trail_point(px: number, py: number, dist: number): (number, number, number, number)
+        local tr = vx.trail :: any
+        local ax, ay = px, py
+        local left = dist
+        local lfx, lfy = 0.0, 1.0
+        for i = 1, #tr do
+            local b = tr[i]
+            local sx, sy = b.x - ax, b.y - ay
+            local sl = math.sqrt(sx * sx + sy * sy)
+            if sl > 1e-4 then
+                lfx, lfy = -sx / sl, -sy / sl
+                if sl >= left then
+                    local u = left / sl
+                    return ax + sx * u, ay + sy * u, lfx, lfy
+                end
+                left -= sl
+            end
+            ax, ay = b.x, b.y
+        end
+        return ax - lfx * left, ay - lfy * left, lfx, lfy
+    end
+
+    -- the ground under (x, y), looking down from a metre above z (nil when the game finds none)
+    function vx.ground_z(x: number, y: number, z: number): number?
+        local zbuf, nbuf = buffer.create(4), buffer.create(16)
+        local ok, hit = call("MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD", "v3,buf,buf->b", x, y, z + 1.0, zbuf, nbuf)
+        if ok and hit == true then
+            local g = buffer.readf32(zbuf, 0)
+            if g == g and math.abs(g - z) < 3.0 then
+                return g
+            end
+        end
+        return nil
+    end
+
+    -- the trail at the start of a walk: from you back through the partners where they stand (role order), then
+    -- straight on, so nobody jumps onto a line it is not on
+    function vx.trail_seed(px: number, py: number, pz: number, fx: number, fy: number)
+        local tr = { { x = px, y = py, z = pz } }
+        local emote = vx.partner_emote
+        local order = {}
+        for _, h in ipairs(vx.partner_list) do
+            local p = vx.partners[h]
+            local role = if p and emote then emote.group[p.role] else nil
+            if p and role and role.trail then
+                table.insert(order, { d = -(tonumber(role.y) or 0), p = p })
+            end
+        end
+        table.sort(order, function(u, v)
+            return u.d < v.d
+        end)
+        local lx, ly, dx, dy = px, py, -fx, -fy
+        for _, o in ipairs(order) do
+            local sx, sy = o.p.tx - lx, o.p.ty - ly
+            local sl = math.sqrt(sx * sx + sy * sy)
+            if sl > 0.05 then
+                table.insert(tr, { x = o.p.tx, y = o.p.ty, z = pz })
+                lx, ly, dx, dy = o.p.tx, o.p.ty, sx / sl, sy / sl
+            end
+        end
+        for i = 1, 30 do
+            table.insert(tr, { x = lx + dx * i * 0.1, y = ly + dy * i * 0.1, z = pz })
+        end
+        vx.trail = tr
+    end
+
+    function vx.group_move_set(ped: string, on: boolean)
+        local emote = vx.partner_emote
+        if on and (not emote or current ~= emote or not emote.walk or #vx.partner_list == 0) then
+            return
+        end
+        if on == vx.group_moving then
+            if not on and emote and current == emote and emote.walk and vx.group_fr then
+                -- walked with nobody along yet: people who join now take spots around where you stopped
+                vx.group_fr = vx.group_frame(ped) or vx.group_fr
+            end
+            return
+        end
+        vx.group_moving = on
+        if not emote then
+            return
+        end
+        if on then
+            vx.trail = nil -- seeded from where everyone stands on the first step
+            vx.group_settle_until = 0
+            vx.my_fs, vx.ft_n, vx.me_bones = {}, 0, nil -- feet samples: walking ones only
+            for _, h in ipairs(vx.partner_list) do
+                local p = vx.partners[h]
+                if p then
+                    p.fs = nil
+                end
+            end
+        else
+            vx.group_settle_until = sync_clock + 0.7
+        end
+        for _, h in ipairs(vx.partner_list) do
+            local p = vx.partners[h]
+            local role = if p then emote.group[p.role] else nil
+            if p and role then
+                local clip = tostring(role.clip)
+                if on then
+                    -- stays frozen while carried (group_move_tick moves it): an unfrozen ped moved every frame
+                    -- goes into GTA's in-air state (fall pose under the clip: feet up, toes pointing up)
+                    p.frozen = false
+                    p.mv_t = 0.0
+                    p.freeze_at = math.huge
+                    call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", h, true)
+                    pose_play(h, clip .. "_move", { sync = "1", sync_clip = emote.pose .. "_move", fixed_facing = "1", blend = vx.WALK_BLEND })
+                else
+                    pose_play(h, clip, { sync = "1", sync_clip = emote.pose, fixed_facing = "1", blend = vx.WALK_BLEND })
+                    -- frozen once it has glided onto its spot (group_move_tick keeps carrying it until then)
+                    p.freeze_at = vx.group_settle_until + 0.05
+                end
+            end
+        end
+        if not on then
+            -- the formation now stands where you stopped (people who join later take spots around here)
+            local nfr = vx.group_frame(ped)
+            if nfr then
+                vx.group_fr = nfr
+            end
+        end
+        vise.log(TAG .. string.format("group %s: %d partner(s) %s", tostring(emote.pose), #vx.partner_list,
+            if on then "walk with you" else "stop with you"))
+    end
+
+    function vx.group_move_tick(ped: string, step: number)
+        local emote = vx.partner_emote
+        local settling = not vx.group_moving and sync_clock < vx.group_settle_until
+        if not emote or current ~= emote or not ((vx.group_moving and walking) or settling) then
+            return
+        end
+        local px, py, pz = coords(ped)
+        local fr = vx.group_fr
+        if not px or not fr then
+            return
+        end
+        local hd = heading(ped)
+        local fx, fy, rx, ry = vx.ped_basis(ped, -math.sin(hd), math.cos(hd))
+        local ease = 1.0 - math.exp(-step / vx.MOVE_TAU)
+        -- your own root height above the ground, as physics keeps it (10x a second)
+        vx.player_rh_t = (vx.player_rh_t or 0.0) - step
+        if vx.player_rh_t <= 0 then
+            vx.player_rh_t = 0.1
+            local g = vx.ground_z(px, py :: number, pz :: number)
+            if g and (pz :: number) - g > 0.6 and (pz :: number) - g < 1.4 then
+                vx.player_rh = (pz :: number) - g
+            end
+        end
+        -- single-file roles (trail = true) walk on your path: the trail is where you were, newest first
+        if not vx.trail then
+            vx.trail_seed(px, py :: number, pz :: number, fx, fy)
+        end
+        local tr = vx.trail :: any
+        if (px - tr[1].x) ^ 2 + ((py :: number) - tr[1].y) ^ 2 > vx.TRAIL_STEP * vx.TRAIL_STEP then
+            table.insert(tr, 1, { x = px, y = py :: number, z = pz :: number })
+            if #tr > vx.TRAIL_MAX then
+                table.remove(tr)
+            end
+        end
+        -- every queue spot on the trail in ONE walk along it (a 50-person line would walk it 50 times)
+        local want = {}
+        for _, h in ipairs(vx.partner_list) do
+            local p = vx.partners[h]
+            local role = if p then emote.group[p.role] else nil
+            if p and role and role.trail and not p.frozen then
+                -- one spacing for the whole line (each partner's own size would let neighbours overlap)
+                table.insert(want, { p = p, d = math.max(0.3, -(tonumber(role.y) or 0) * vx.QUEUE_K) })
+            end
+        end
+        if #want > 0 then
+            table.sort(want, function(u, v)
+                return u.d < v.d
+            end)
+            local ax, ay, az = px, py :: number, pz :: number
+            local walked, wi = 0.0, 1
+            local lfx, lfy = fx, fy
+            for i = 1, #tr do
+                local b = tr[i]
+                local sx, sy = b.x - ax, b.y - ay
+                local sl = math.sqrt(sx * sx + sy * sy)
+                if sl > 1e-4 then
+                    lfx, lfy = -sx / sl, -sy / sl
+                    while wi <= #want and want[wi].d <= walked + sl do
+                        local u = (want[wi].d - walked) / sl
+                        want[wi].p.tw = { ax + sx * u, ay + sy * u, az + (b.z - az) * u, lfx, lfy }
+                        wi += 1
+                    end
+                    walked += sl
+                end
+                ax, ay, az = b.x, b.y, b.z
+                if wi > #want then
+                    break
+                end
+            end
+            -- past the end of the trail: on along its last direction
+            while wi <= #want do
+                local extra = want[wi].d - walked
+                want[wi].p.tw = { ax - lfx * extra, ay - lfy * extra, az, lfx, lfy }
+                wi += 1
+            end
+        end
+        local my_rh = vx.player_rh or 1.0
+        -- feet samples: you and every partner at the same moments, 10x a second; a window is 12 of them (1.2 s)
+        local function low_mean(t): number?
+            if not t or #t < 6 then
+                return nil
+            end
+            local s = table.clone(t)
+            table.sort(s)
+            local k = math.max(1, #s // 4)
+            local sum = 0.0
+            for i = 1, k do
+                sum += s[i]
+            end
+            return sum / k
+        end
+        vx.ft_t = (vx.ft_t or 0.1) - step
+        local ft_sample = vx.ft_t <= 0
+        local ft_window = false
+        local my_low = nil
+        if ft_sample then
+            vx.ft_t = 0.1
+            vx.ft_n = (vx.ft_n or 0) + 1
+            ft_window = vx.ft_n % 12 == 0
+            vx.me_bones = vx.me_bones or {}
+            local fz = vx.foot_min_z(ped, vx.me_bones)
+            if fz and vx.player_rh then
+                local fs = vx.my_fs or {}
+                vx.my_fs = fs
+                table.insert(fs, fz - ((pz :: number) - vx.player_rh))
+                if #fs > 12 then
+                    table.remove(fs, 1)
+                end
+            end
+            if ft_window then
+                my_low = low_mean(vx.my_fs)
+            end
+        end
+        local adj_ease = 1.0 - math.exp(-step / 0.8)
+        for _, h in ipairs(vx.partner_list) do
+            local p = vx.partners[h]
+            local role = if p then emote.group[p.role] else nil
+            if p and role and not p.frozen then
+                local x = (tonumber(role.x) or 0) * p.k
+                local y = (tonumber(role.y) or 0) * p.k
+                local wx = px + rx * x + fx * y
+                local wy = (py :: number) + ry * x + fy * y
+                local wz0 = pz :: number
+                local tfx, tfy = fx, fy
+                if role.trail and p.tw then
+                    wx, wy, wz0, tfx, tfy = p.tw[1], p.tw[2], p.tw[3], p.tw[4], p.tw[5]
+                end
+                -- feet on the ground, as yours are: 10x a second its lower foot's height above its ground is noted
+                -- (at the same moments as yours); every 1.2 s the planted level (the mean of the lowest quarter) is
+                -- compared with yours, each against its own standing ankle height. Half the difference goes into
+                -- rh_adj, and the height follows rh_adj slowly (rh_adj_s, 0.8 s): a sudden 1-3 cm correction every
+                -- window, from a minimum of only six samples, made the partners hop.
+                if p.gz and ft_sample then
+                    local fz = vx.foot_min_z(h, p)
+                    if fz then
+                        local fs = p.fs or {}
+                        p.fs = fs
+                        table.insert(fs, fz - p.gz)
+                        if #fs > 12 then
+                            table.remove(fs, 1)
+                        end
+                    end
+                    if ft_window and my_low and vx.group_moving then
+                        local theirs = low_mean(p.fs)
+                        if theirs then
+                            local err = (theirs - (p.ankle0 or vx.ANKLE_REF)) - (my_low - vx.ANKLE_REF)
+                            if math.abs(err) > 0.01 then
+                                p.rh_adj = math.clamp((p.rh_adj or 0.0) - err * 0.5, -0.15, 0.15)
+                            end
+                        end
+                    end
+                end
+                p.rh_adj_s = (p.rh_adj_s or p.rh_adj or 0.0) + ((p.rh_adj or 0.0) - (p.rh_adj_s or p.rh_adj or 0.0)) * adj_ease
+                local rh = (p.rh or my_rh) + p.rh_adj_s
+                -- the ground under the spot (10x a second); until it is known, your ground level
+                p.mv_t = (p.mv_t or 0.0) - step
+                if p.mv_t <= 0 then
+                    p.mv_t = 0.1
+                    local g = vx.ground_z(wx, wy, wz0 - my_rh + rh)
+                    if g and math.abs(g - (wz0 - my_rh)) <= 0.8 then
+                        p.gz = g
+                    elseif not g then
+                        p.gz = wz0 - my_rh
+                    end
+                end
+                local wz = (p.gz or (wz0 - my_rh)) + rh
+                local far = (wx - p.tx) ^ 2 + (wy - p.ty) ^ 2 > 2.5 * 2.5
+                local a = if far then 1.0 else ease
+                p.tx += (wx - p.tx) * a
+                p.ty += (wy - p.ty) * a
+                p.tz += (wz - p.tz) * (if far then 1.0 else ease)
+                local th
+                if role.trail then
+                    -- face along the path: heading from its forward vector, in the game's own turning sense
+                    th = (if fr.ys > 0 then math.atan2(-tfx, tfy) else math.atan2(tfx, tfy)) % (2 * math.pi)
+                    p.fx, p.fy = tfx, tfy
+                else
+                    th = (hd + fr.ys * math.rad(tonumber(role.yaw) or 0)) % (2 * math.pi)
+                    local ryaw = fr.ys * math.rad(tonumber(role.yaw) or 0)
+                    p.fx = fx * math.cos(ryaw) - fy * math.sin(ryaw)
+                    p.fy = fx * math.sin(ryaw) + fy * math.cos(ryaw)
+                end
+                local dh = (th - p.heading + 3 * math.pi) % (2 * math.pi) - math.pi
+                p.heading = (p.heading + dh * a) % (2 * math.pi)
+                p.tx_base, p.ty_base = p.tx, p.ty
+                -- moved while frozen (no physics: never "in the air"); if the game refuses to move a frozen ped,
+                -- it is let go for the move and frozen again
+                if p.mv_unfreeze then
+                    call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", h, false)
+                elseif not p.mv_held then
+                    call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", h, true)
+                    p.mv_held = true
+                end
+                call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", h, p.tx, p.ty, p.tz, false, false, false, 0.0)
+                call("ENTITY::SET_ENTITY_HEADING", "h,f32->", h, p.heading)
+                if p.mv_unfreeze then
+                    call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", h, true)
+                end
+                p.mv_chk = (p.mv_chk or 0.5) - step
+                if p.mv_chk <= 0 then
+                    p.mv_chk = 0.5
+                    local cx, cy = coords(h)
+                    if cx and not p.mv_unfreeze and (cx - p.tx) ^ 2 + ((cy :: number) - p.ty) ^ 2 > 0.3 * 0.3 then
+                        p.mv_unfreeze = true
+                        vise.log(TAG .. string.format("group move: partner %d did not move while frozen (%.2f m off): unfreeze per step", p.role,
+                            math.sqrt((cx - p.tx) ^ 2 + ((cy :: number) - p.ty) ^ 2)))
+                    end
+                end
+            end
+        end
+        -- every 3 s while walking: how high the feet are above the ground (you and each partner), for the log
+        vx.mv_diag_t = (vx.mv_diag_t or 0.0) + step
+        if vx.group_moving and vx.mv_diag_t >= 3.0 then
+            vx.mv_diag_t = 0.0
+            local function feet(h: string): string
+                local _, _, lz = vx.bone_at(h, "SKEL_L_Foot")
+                local _, _, rz = vx.bone_at(h, "SKEL_R_Foot")
+                local x, y, z = coords(h)
+                if not lz or not rz or not x then
+                    return "?"
+                end
+                local g = vx.ground_z(x, y :: number, z :: number)
+                if not g then
+                    return "?"
+                end
+                return string.format("feet %+.2f root %.2f%s", math.min(lz :: number, rz :: number) - g, (z :: number) - g,
+                    if flag("ENTITY::IS_ENTITY_IN_AIR", h) then " IN AIR" else "")
+            end
+            local parts = { "you " .. feet(ped) }
+            for i, h in ipairs(vx.partner_list) do
+                local p = vx.partners[h]
+                if p and i <= 6 then
+                    table.insert(parts, string.format("#%d %s (rh %s adj %+.3f ankle %s)", p.role, feet(h),
+                        if p.rh then string.format("%.2f", p.rh) else "-", p.rh_adj or 0.0,
+                        if p.ankle0 then string.format("%.3f", p.ankle0) else "-"))
+                end
+            end
+            if #vx.partner_list > 6 then
+                table.insert(parts, `+{#vx.partner_list - 6} more`)
+            end
+            vise.log(TAG .. "group move: " .. table.concat(parts, ", "))
+        end
+    end
+
+    -- Conga Line (the wheel's Conga key): with a moving emote on (the ones marked W), the people nearby line up
+    -- single file behind you and do the same emote, walking your path like Toony Stride's queue. It borrows the
+    -- group emote machinery: while it is on, the emote carries CONGA_N single-file roles (emote.group); they
+    -- go again when you turn it off or play something else (vx.conga_tick).
+    vx.CONGA_N = 50
+    vx.conga_emote = nil
+    function vx.conga_roles(emote)
+        if not emote.conga_roles then
+            local r = {}
+            for i = 1, vx.CONGA_N do
+                r[i] = { clip = emote.pose, x = 0.0, y = -1.1 * i, yaw = 0.0, trail = true }
+            end
+            emote.conga_roles = r
+        end
+        return emote.conga_roles
+    end
+    local function conga_end()
+        local em = vx.conga_emote
+        vx.conga_emote = nil
+        if em then
+            em.group = nil
+            if vx.partner_emote == em then
+                vx.group_release()
+            end
+        end
+    end
+    -- toggled from the wheel (job "conga"): party_on / end_party / toast come from vi_emotes.luau
+    function vx.conga_toggle(ped: string?, party_on: boolean, end_party, toast)
+        if vx.conga_emote then
+            conga_end()
+            toast("Conga Line off")
+            vise.log(TAG .. "conga line off")
+            return
+        end
+        local em = current
+        if not ped or not em or not em.walk or em.kind ~= "rdr" then
+            toast("Conga Line: play a moving emote (W) first")
+            return
+        end
+        if em.group then
+            toast(`{em.label} is already a group emote`)
+            return
+        end
+        if party_on then
+            end_party(false)
+        end
+        em.group = vx.conga_roles(em)
+        vx.conga_emote = em
+        vx.group_start(ped, em)
+        if walking and #vx.partner_list > 0 then
+            vx.group_move_set(ped, true)
+        end
+        toast(`Conga Line: people nearby join behind you ({em.label})`)
+        vise.log(TAG .. `conga line on: {em.pose}, {#vx.partner_list} joined at once`)
+    end
+    -- the conga emote stopped or another one was played: the line breaks up
+    function vx.conga_tick()
+        if vx.conga_emote and current ~= vx.conga_emote then
+            conga_end()
+            vise.log(TAG .. "conga line off (emote changed)")
+        end
     end
 end
 
@@ -1874,6 +3774,13 @@ local function recruit(ped: string)
     -- left frozen half-recruited, upkeep gone, and Y / wheel jobs never processed again).
     local emote = sync_emote
     local scanned = all_world_peds(ped, px, py :: number, pz :: number)
+    -- yield before the first native batch too: the ped scan above can already have used a
+    -- big slice of this frame's safepoint budget, and the per-ped coords loop is where the
+    -- 100-190 ms vise-luau hitches on emote start came from.
+    yield_tick()
+    if sync_emote ~= emote then
+        return
+    end
     local candidates: { { h: string, d2: number } } = {}
     for i, h in ipairs(scanned) do
         if h ~= ped
@@ -1889,8 +3796,11 @@ local function recruit(ped: string)
                 end
             end
         end
-        if i % 80 == 0 then
+        if i % 40 == 0 then
             yield_tick()
+            if sync_emote ~= emote then
+                return
+            end
         end
     end
     if sync_emote ~= emote then
@@ -2159,6 +4069,12 @@ local function do_play(emote, from_sync: boolean?)
     else
         prop_stop(ped)
     end
+    -- VI-Emotes 2.0.1: a group emote (Conga Line included) starts its partner machinery
+    if posed and type(emote.group) == "table" and #emote.group > 0 then
+        if not (vx.group_fr and vx.partner_emote == emote and #vx.partner_list > 0) then
+            vx.group_start(ped, emote)
+        end
+    end
     start_health = health(ped)
     last_emote = emote
     ui.playing = emote.label
@@ -2183,8 +4099,15 @@ end
 local function do_stop(everyone: boolean)
     local ped = player_ped()
     stop_player(ped)
+    -- VI-Emotes 2.0.1: the emote ended, so its group partners (and a Conga Line) let go
+    vx.group_release()
+    vx.group_moving = false
+    vx.group_settle_until = 0
     if everyone or (not sync_on and #guest_list == 0) then
         music_stop()
+        -- releasing a big guest list is dozens of natives per guest: let the worker breathe
+        -- first so the frame that ends an emote does not stall
+        yield_tick()
         end_sync(true)
     elseif music.emote and ped then
         -- Synced NPCs keep dancing until manually unlocked (Y or Reset): music stays with them
@@ -2209,6 +4132,10 @@ local function do_reset()
         clear_tasks(ped, true)
         level_upright(ped)
     end
+    vx.group_release()
+    vx.group_moving = false
+    vx.group_settle_until = 0
+    vx.conga_emote = nil
     current = nil
     current_posed = false
     walking = false
@@ -2271,6 +4198,7 @@ local function do_walk(on: boolean)
             opts.phase = string.format("%.4f", walk_phase)
         end
         pose_play(ped, current.move_pose or (current.pose .. "_move"), opts)
+        vx.group_move_set(ped, true)
     else
         walking = false
         ui.walking = false
@@ -2280,6 +4208,7 @@ local function do_walk(on: boolean)
             opts.phase = string.format("%.4f", walk_phase)
         end
         pose_play(ped, current.pose, opts)
+        vx.group_move_set(ped, false)
     end
 end
 
@@ -2326,12 +4255,46 @@ vise.events.on("vi_emotes:pose_status", function(msg: any)
         end
         pose.ready = true
         pose.music_ready = msg.music == "1"
+        if not vx.group_preloaded then
+            vx.group_preloaded = true
+            vx.preload_group_clips()
+        end
+    elseif msg.cmd == "probe_result" and type(msg.req) == "string" then
+        vx.probe_results[msg.req] = msg
+    elseif msg.cmd == "music_fail" then
+        pose.music_ready = false
+        music.plugin = false
+        ui.music_on = false
+        if music.emote then
+            enqueue({ kind = "music_fallback" })
+        end
+    elseif msg.cmd == "pad" then
+        vx.hw_pad_has = msg.has == "1"
+        vx.hw_pad_mask = tonumber(msg.mask) or 0
+    elseif msg.cmd == "mouse" then
+        if ui.wheel_open then
+            local dx = tonumber(msg.dx) or 0
+            local dy = tonumber(msg.dy) or 0
+            if dx ~= 0 or dy ~= 0 then
+                vx.m_dx = (vx.m_dx or 0) + dx
+                vx.m_dy = (vx.m_dy or 0) + dy
+            end
+            if msg.lmb == "1" then
+                vx.m_lmb = true
+            end
+            if msg.rmb == "1" then
+                vx.m_rmb = true
+            end
+        end
     elseif msg.cmd == "paused" then
         local was = plugin_paused
         plugin_paused = msg.value == "1"
         if was and not plugin_paused then
             resume_grace_t = 0.25
         end
+    elseif msg.cmd == "shop_ui" then
+        vx.shop_ui_open = msg.open == "1"
+        vx.in_shop = msg.in_shop == "1"
     elseif msg.cmd == "wheel" then
         local d = tonumber(msg.delta)
         if ui.wheel_open and d and d ~= 0 then
@@ -2394,6 +4357,10 @@ end
 
 local function volume_label(): string
     return `Music volume: {math.floor(settings.music_volume * 100 + 0.5)}%  (press for +25%)`
+end
+
+local function wheel_style_label(): string
+    return `Wheel style: {settings.wheel_style or "FORTNITE"}  (press to switch)`
 end
 
 -- Emote music volume only (never game / engine volume): 25%..200% in settings.music_volume.
@@ -2514,6 +4481,19 @@ if MenuBridge then
         end)
         main_page:add_action("sync", "NPC sync (or press Y)", "Nearby NPCs dance your emote in sync with you.", function()
             enqueue({ kind = "sync" })
+        end)
+        main_page:add_action("conga", "Conga Line (C / RS+D-Pad Up)", "People nearby join behind you in single file while you walk a moving emote (Toony Stride and friends). Press again to stop the line.", function()
+            enqueue({ kind = "conga" })
+        end)
+        main_page:add_toggle("conga_anywhere", "Conga Line key outside the wheel", "The key / combo also works while the emote wheel is closed (OFF = only inside the wheel).", settings.conga_anywhere, function(on)
+            settings.conga_anywhere = on
+            save_settings()
+        end)
+        main_page:add_action("wheel_style", wheel_style_label(), "FORTNITE = the VI-Emotes 2.0.1 wheel (Fortnite art, HeadingNow fonts, WidgetAnimation timings). CLASSIC = our GTA VI night wheel with search, locker and favourites.", function()
+            settings.wheel_style = if settings.wheel_style == "CLASSIC" then "FORTNITE" else "CLASSIC"
+            save_settings()
+            main_page:set_label("wheel_style", wheel_style_label())
+            toast("Wheel style: " .. settings.wheel_style)
         end)
         main_page:add_toggle("use_pose", "Custom body animations", "Use retargeted animations (vi-emotes-pose plugin). Off: GTA dances.", settings.use_pose, function(on)
             settings.use_pose = on
@@ -2654,6 +4634,16 @@ local sync_t = 0.0
 -- Game PAD:: control hashes (verified on build 1.0.2.1 in scripts/lib/ui_kit_game.luau)
 -- so PlayStation DualSense / DualShock and any controller the game reads work natively,
 -- not only XInput pads seen by vise.input.pad_*.
+-- VI-Emotes 2.0.1: the pose plugin reads the pad mask itself (works with every controller)
+vx.PAD_BIT = {
+    DPAD_UP = 1, DPAD_DOWN = 2, DPAD_LEFT = 4, DPAD_RIGHT = 8,
+    A = 16, B = 32, X = 64, Y = 128,
+    LB = 256, RB = 512, LT = 1024, RT = 2048,
+    LS = 4096, RS = 8192, BACK = 16384, TOUCHPAD = 32768,
+}
+vx.hw_pad_has = false
+vx.hw_pad_mask = 0
+
 local GAME_PAD_BTNS: { [string]: { number } } = {
     DPAD_UP = { 0x911CB09E, 0x0DC15ADD, 0x6319DB71 },
     DPAD_DOWN = { 0x4403F97F, 0xB1DA5574, 0x05CA7C52 },
@@ -2725,9 +4715,15 @@ local function key_pressed(name: string): boolean
     return ok and r == true
 end
 
-local function pad_down(name: string): boolean
-    if pad_is_rs(name) then
+local function pad_down(name: string, allow_rs: boolean?): boolean
+    if pad_is_rs(name) and not allow_rs then
         return false
+    end
+    if vx.hw_pad_has then
+        local bit = vx.PAD_BIT[name]
+        if bit then
+            return bit32.band(vx.hw_pad_mask, bit) ~= 0
+        end
     end
     local ok, r = pcall(vise.input.pad_is_down, name)
     if ok and r == true then
@@ -2761,7 +4757,7 @@ local function pad_down(name: string): boolean
 end
 
 local function poll_pad_edges()
-    for _, btn in ipairs({ "LB", "RB", "LT", "RT", "B", "X", "Y" }) do
+    for _, btn in ipairs({ "LB", "RB", "LT", "RT", "B", "X", "Y", settings.conga_pad }) do
         pad_prev[btn] = pad_now[btn] == true
         pad_now[btn] = pad_down(btn)
     end
@@ -2819,6 +4815,7 @@ end
 local function select_slot(slot: number?)
     if slot ~= ui.slot then
         ui.slot = slot
+        vx.UIX.fw_slot_changed()
         if slot then
             ui_sound("nav")
         end
@@ -2831,7 +4828,8 @@ local function change_page(delta: number)
         return
     end
     ui.page = ((ui.page - 1 + delta) % count) + 1
-    ui_sound("nav")
+    vx.UIX.page_moved(delta)
+    ui_sound("page")
     if ui.slot and ui.slot > page_slots() then
         ui.slot = nil
     end
@@ -2846,7 +4844,7 @@ local function open_wheel(open: boolean)
     if open then
         vx.UIX.opened()
         -- settle pad buttons so anything already held when opening does not trigger at once
-        for _, btn in ipairs({ "LB", "RB", "LT", "RT", "B", "X", "Y" }) do
+        for _, btn in ipairs({ "LB", "RB", "LT", "RT", "B", "X", "Y", settings.conga_pad }) do
             local d = pad_down(btn)
             pad_now[btn] = d
             pad_prev[btn] = d
@@ -2987,6 +4985,7 @@ vise.on_tick(function(dt: number)
             elseif kind == "close_wheel" then
                 if ui.wheel_open then
                     open_wheel(false)
+                    ui_sound("close")
                     wheel_cancelled = true
                 end
             elseif kind == "sync" then
@@ -3144,6 +5143,21 @@ vise.on_tick(function(dt: number)
         enqueue({ kind = "sync" })
     end
 
+    -- Conga Line key / combo (1st key held, then the 2nd): in the wheel, and with the wheel closed
+    -- when conga_anywhere is on. One edge per press, from the held state (pad and KB alike).
+    local ck, ckm, cp, cpm = settings.conga_key, settings.conga_key_mod, settings.conga_pad, settings.conga_pad_mod
+    local kb_ok = ck ~= settings.wheel_key and ck ~= settings.wheel_key_mod and key_down(ck)
+        and (ckm == "" or key_down(ckm))
+    local pad_ok = cp ~= settings.pad_button and cp ~= settings.pad_mod
+        and pad_down(cp, true) and (cpm == "" or pad_down(cpm, true))
+    local conga_down = kb_ok or pad_ok
+    if conga_down and not vx.conga_prev
+        and (ui.wheel_open or (settings.conga_anywhere and (current ~= nil or vx.conga_emote)))
+    then
+        enqueue({ kind = "conga" })
+    end
+    vx.conga_prev = conga_down
+
     if wheel_blocked_vehicle then
         if ui.wheel_open then
             open_wheel(false)
@@ -3174,6 +5188,7 @@ vise.on_tick(function(dt: number)
             if ui.wheel_open and not vx.UIX.is_pinned() then
                 local emote = vx.UIX.selected(ui.page, ui.slot)
                 open_wheel(false)
+                ui_sound("close")
                 if emote then
                     walk_asked = false
                     enqueue({ kind = "play", emote = emote })
@@ -3294,6 +5309,17 @@ vise.on_tick(function(dt: number)
             time_scale(job.scale)
         elseif job.kind == "music_off" then
             music_stop()
+        elseif job.kind == "conga" then
+            vx.conga_toggle(player_ped(), sync_on or #guest_list > 0, end_sync, toast)
+        elseif job.kind == "music_fallback" then
+            local em = music.emote or current
+            local p = player_ped()
+            if em and p and not music.plugin then
+                local x, y, z = coords(p)
+                if x then
+                    music_start(em, x, y :: number, z :: number)
+                end
+            end
         end
         end)
         processed += 1
@@ -3303,7 +5329,13 @@ vise.on_tick(function(dt: number)
     end
 
     local ped = player_ped()
-    prop_tick(step)
+    -- prop_tick runs native probes and bone math; every frame is wasted work when no emote
+    -- with a prop is running. Step it at ~30 Hz instead (and only while a prop is alive).
+    vx.prop_tick_acc = (vx.prop_tick_acc or 0.0) + step
+    if vx.prop_tick_acc >= 0.033 then
+        prop_tick(vx.prop_tick_acc)
+        vx.prop_tick_acc = 0.0
+    end
     if is_game_paused() then
         return
     end
@@ -3395,6 +5427,13 @@ vise.on_tick(function(dt: number)
         if current.walk and current_posed then
             tick_walk(ped, current, walking)
         end
+        vx.conga_tick()
+        if vx.partner_emote and #vx.partner_list > 0 then
+            vx.guarded("touch", vx.touch_tick, ped, step)
+            if vx.group_moving or sync_clock < vx.group_settle_until then
+                vx.guarded("group_move", vx.group_move_tick, ped, step)
+            end
+        end
         -- one-shot emotes (RDR2 mod: loops=0) end with their intro (or one pass of the loop)
         local one_shot = if current.intro_s > 0 then current.intro_s else current.loop_s
         if not current.loop and current.kind == "rdr" and current_t > one_shot + 0.1 then
@@ -3419,6 +5458,15 @@ vise.on_tick(function(dt: number)
         if sync_emote and #guest_list > 0 then
             vx.guarded("watch_guests", watch_guests, ped)
         end
+        if #vx.partner_list > 0 then
+            vx.guarded("group_watch", vx.group_watch, ped)
+        end
+        if ped and vx.partner_emote then
+            vx.guarded("group_fill", vx.group_fill, ped)
+        end
+        if ped and vx.group_waiting then
+            vx.guarded("group_wait", vx.group_wait_tick, ped)
+        end
     end
     sync_clock += step
     recruit_t += step
@@ -3438,8 +5486,8 @@ end)
 -- scripts/lib/vi_emotes_ui.luau (vx.UIX); this section pre-warms textures and forwards frames.
 
 -- Pre-warm wheel background, selection wedges, glow and emote icons in the background
--- (2 per HUD frame at alpha 0) so opening the wheel or searching never decodes PNGs synchronously
--- on the render thread.
+-- (one per HUD frame at alpha 0, never while the wheel is open) so opening the wheel or
+-- searching never decodes PNGs synchronously on the render thread.
 local prewarm_list: { string } = {}
 local prewarm_idx = 1
 ;(function() -- own frame: keeps these temporaries out of the main chunk's 200 registers
@@ -3454,6 +5502,13 @@ local prewarm_idx = 1
     for i = 1, SLOTS do
         push_tex(UI_DIR .. `wheel_sel_{i}.png`)
     end
+    push_tex(UI_DIR .. "fn/fn_vignette.png")
+    push_tex(UI_DIR .. "fn/fn_glow.png")
+    push_tex(UI_DIR .. "fn/fn_wheel_base.png")
+    for i = 0, SLOTS - 1 do
+        push_tex(UI_DIR .. `fn/fn_sel_{i}.png`)
+        push_tex(UI_DIR .. `fn/fn_arc_{i}.png`)
+    end
     push_tex(UI_DIR .. "glow.png")
     for _, e in ipairs(rdr_emotes) do
         push_tex(e.icon)
@@ -3465,16 +5520,20 @@ vise.ui.on_hud(function()
     if not ok or not vw or vw <= 0 or vh <= 0 then
         return
     end
+    -- Pre-warm at most one texture per HUD frame and never while the wheel is open: each
+    -- warm-up is a synchronous PNG decode on the render thread and two per frame showed up
+    -- as 100-190 ms perf hitches in vise.log.
     if not ui.wheel_open and prewarm_idx <= #prewarm_list then
-        local last = math.min(#prewarm_list, prewarm_idx + 1)
-        for i = prewarm_idx, last do
-            pcall(vise.ui.draw_image, prewarm_list[i], 0, 0, 1, 1, 1, 1, 1, 0)
-        end
-        prewarm_idx = last + 1
+        pcall(vise.ui.draw_image, prewarm_list[prewarm_idx], 0, 0, 1, 1, 1, 1, 1, 0)
+        prewarm_idx += 1
     end
     if ui.wheel_open then
         vx.guarded("wheel_ui", vx.UIX.draw_wheel, vw, vh)
     else
+        -- the Fortnite wheel fades out over 50 ms (Outro): keep drawing it until it is gone
+        if vx.UIX.fw_open and vx.UIX.fw_open() then
+            vx.guarded("wheel_ui", vx.UIX.draw_wheel, vw, vh)
+        end
         vx.guarded("hud_ui", vx.UIX.draw_hud, vw, vh)
     end
 end)
@@ -3491,6 +5550,9 @@ vise.on_unload(function(reason: string)
     prop_stop_all()
     music_stop()
     pose_stop(nil)
+    vx.group_release()
+    vx.group_moving = false
+    vx.conga_emote = nil
     if ui.wheel_open then
         pcall(vise.events.emit, "vi_emotes:pose", { cmd = "wheel", open = "0" })
         if settings.slow_wheel then

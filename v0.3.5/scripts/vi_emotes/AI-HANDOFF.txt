@@ -1,0 +1,103 @@
+VI Emotes for VISE - AI handoff notes (v0.3.5)
+==============================================
+
+WHAT THIS MOD IS
+----------------
+A Fortnite-style emote wheel for GTA VI (VISE loader). Hold B (default) to open a wheel of 8
+emotes per page, release to play the highlighted one. Emotes are RDR2/Fortnite body animations
+played by plugins/vi-emotes-pose.asi from scripts/vi_emotes/poses/<id>.vian, with intro/loop
+music from scripts/vi_emotes/rdr/<id>/{intro.wav,loop.wav}. NPC sync (Y) makes nearby peds dance
+the same emote. There is a locker panel (right of the wheel) and favourites.
+
+FILES THAT MATTER
+-----------------
+plugins/vi-emotes-pose.asi        the pose + audio + input plugin (do not edit, binary)
+plugins/vi-emotes-pose.ini        plugin settings (read by the asi)
+scripts/vi_emotes.luau            main script: settings, catalog build, wheel logic, tick,
+                                  jobs (play/stop/walk/sync), VISE menu window, natives
+scripts/lib/vi_emotes_rdr.luau    catalog wrapper joining vi_emotes_rdr_1..3.luau (1,047 entries: 129 RDR2 ids + 918 fn_* ids)
+scripts/lib/vi_emotes_ui.luau    wheel, locker, HUD, VISE menu drawing + input (M.* API)
+scripts/lib/vi_emotes_icons.luau  icon atlas regions (id -> {png, x, y, tile, tile})
+scripts/lib/vi_emotes_list.luau   optional GTA scenario emote list (extra pages)
+scripts/vi_emotes/poses/*.vian    body animation clips (1071 files; includes *_move clips)
+scripts/vi_emotes/rdr/<id>/       per-emote media: icon.png, intro.wav, loop.wav
+scripts/vi_emotes/ui/             wheel textures, fonts, sounds, emote_icons_1..5.png atlas
+scripts/vi_emotes/LEGGIMI.txt     Italian readme (install instructions)
+
+CATALOG ENTRY FORMAT (vi_emotes_rdr.luau)
+-----------------------------------------
+{ id = "floss", label = "Floss", intro_s = 0.0, loop_s = 8.0, loops = true, move = false,
+  move_speed = 0.0, forward_only = true, intro_wav = true, loop_wav = true, is_new = true }
+Fields the main script reads (rdr_emotes builder around the top of vi_emotes.luau):
+  loops -> emote.loop (one-shots stop after intro_s or one loop pass)
+  intro_s / loop_s -> timing for walk phase + one-shot end
+  move -> emote.walk (needs poses/<id>_move.vian or move_pose = "<clip>")
+  move_speed -> WALK_SPEED multiplier
+  move_pose -> explicit walk clip name (optional)
+  forward_only -> whether the walk clip only plays forward
+  intro_wav / loop_wav -> if true the file MUST exist in rdr/<id>/ (silent otherwise)
+  is_experimental -> EXP badge; is_new -> "new" flag
+Every id must have: poses/<id>.vian, rdr/<id>/icon.png (or an atlas tile), and any wav the flags
+claim. A consistency check script is in the repo history (search "no pose", "no icon").
+
+HOW THE WHEEL WORKS
+-------------------
+- vi_emotes.luau builds rdr_emotes from RDR (RDR_SORTED: greatest-hits head + stable tail),
+  add_pages() slices it into pages of SLOTS = 8, then optional scenario pages if
+  settings.extra_pages. PAGE_TITLES names the pages.
+- open_wheel(true) sets ui.wheel_open, calls vx.UIX.opened(), emits vi_emotes:pose {cmd="wheel",
+  open="1"} and blocks GTA controls (WHEEL_BLOCK hashes via PAD::DISABLE_CONTROL_ACTION).
+- vx.UIX.input() (ui module) reads keyboard/pad/mouse, returns ("play", emote) or "close".
+- vx.UIX.take() is drained in the tick: kinds volume, volume_delta, page, open_wheel,
+  close_wheel, sync, reset, fav, play.
+- vx.UIX.tick(step) advances the blink timer and search state.
+- UI state lives in the shared `ui` table in vi_emotes.luau: wheel_open, page, slot, toast,
+  toast_t, playing, walking, sync_count, music_on.
+
+UI MODULE API (scripts/lib/vi_emotes_ui.luau)
+---------------------------------------------
+M.attach(deps)        deps: get_pages, get_all, get_ui, get_settings, get_sync, sound
+M.opened() / M.closed() / M.tick(step)
+M.page(n) -> emote list of page n (or search results page)
+M.page_count() -> number of pages
+M.selected(page, slot) -> emote or nil
+M.step_slot(delta) / M.is_typing() / M.is_pinned() / M.pin() / M.is_searching()
+M.favourite(emote) / M.fav_ids()
+M.locker_is_open() / M.toggle_locker() / M.locker_scroll(delta)
+M.input() -> action, emote | nil
+M.take() -> list of queued actions
+M.draw_wheel(vw, vh) / M.draw_hud(vw, vh) / M.draw_menu()
+Rendering rules: draw callbacks only queue actions (never mutate settings); the tick drains
+M.take() and applies them. VISE has NO mouse-cursor-position API, so in the wheel the mouse
+navigates by buttons (LMB play, RMB back, MMB next slot, MOUSE4/5 page, wheel pages).
+Icons: draw_emote_icon(emote, cx, cy, size, alpha) tries the atlas (push_clip_rect + draw_image
+of the 2112px sheet region), then emote.icon (icon.png), then the first letter.
+
+KNOWN GOTCHAS / RULES
+---------------------
+- VISE draw API: draw_rect(x,y,w,h,r,g,b,a,rounding), draw_rect_outline(...,rounding,thickness),
+  draw_text(x,y,text,r,g,b,a,font_id), draw_line(x1,y1,x2,y2,r,g,b,a,thickness),
+  draw_image(path,x,y,w,h,r,g,b,a) -> boolean, push_clip_rect/pop_clip_rect,
+  load_font(path,size_px) -> id, measure_text(text,font_id) -> w,h.
+- Never call draw_* outside a HUD callback. Never edit settings from a draw callback.
+- Luau compile check: luau-compile --binary <file> (syntax only; nothing is run in game).
+- SETTINGS_VERSION is 14; bump it if you add a setting that needs a default migration.
+- The pose plugin binary (vi-emotes-pose.asi) is 1.0.23/v1.2.1 from upstream; the catalog ids
+  must match what it can play.
+- The 477 new emotes came from CheesyPoofs346/VI-Emotes 1.4.0 (catalog) + 1.2.0 full collection
+  (poses/audio/icons). Upstream's 1.4.0 has no locker/favourites UI - ours is newer, keep it.
+- Do NOT delete used files when trimming size; unused-only removal was done in v0.3.1/v0.3.3.
+- NPC sync: guests table, sync_emote, sync_on, RESCAN_INTERVAL 1.0, sync_radius/sync_max up to
+  500. Guest state lives in `guests` keyed by ped handle string.
+- Walking emotes: tick_walk(ped, current, walking) uses walk_phase (0..1) to keep loop phase
+  across the dance <-> walk clip switch (do_walk sends opts.phase + keep_phase = "1").
+
+BUILD / RELEASE CHECKLIST
+-------------------------
+1. Copy the desktop folder v0.3.x to Desktop/dancemod and zip it next to it.
+2. Repo layout: v0.3.x/ contains plugins/ + scripts/ (addon only, no binaries duplicated).
+3. Update CHANGELOG.md (new section on top) and RELEASE-v0.3.x.txt (user's style: Portwatch
+   line, Changelog -, Known bugs, In work, discord : meow.ami, TikTok : meowy.ami).
+4. Push to main, create a GitHub release (prerelease for .x builds), upload the zip as asset.
+5. Consistency check before shipping: every catalog id has pose + icon + claimed wavs, and
+   every move=true emote has its move pose.

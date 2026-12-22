@@ -1,0 +1,57 @@
+v0.3.5 — 2026-12-22 (prerelease, WIP)
+
+The wheel is now the VI-Emotes 2.0.1 wheel, and the features that mod had and we did not
+are in this build. This is a WIP prerelease: it loads, it compiles, it has not been played
+through in game yet, so report anything odd.
+
+Changelog
+- NEW: the Fortnite wheel from VI-Emotes 2.0.1 is now the default wheel (wheel_style =
+  FORTNITE): fn_wheel_base / fn_sel / fn_arc / fn_glow / fn_vignette art, HeadingNow 86/76
+  + Burbank fonts, its own Intro 0.25 s, Outro 0.05 s, slot and page timings, page tab
+  with the L1/R1 (or L2/R2) pills, animated page dots, the selected emote name in the hub,
+  a type tag (GROUP EMOTE / EXPERIMENTAL PROP / TRAVERSAL EMOTE / NEW EMOTE / LOOPING),
+  page counter and the two hint lines. The old GTA VI night wheel is still there as
+  wheel_style = CLASSIC (VISE menu > VI Emotes > Wheel style).
+- NEW: the wheel's own sounds (open / nav / page / play / close) from the fork, with our
+  sounds as the fallback.
+- NEW: group emotes. Emotes with a partner list (the fork's `group` field) now spawn and
+  keep their partners: partner fill, watch, release, hand-touch IK probe, the fixed
+  Jason/Lucia offsets, partner distance limits and the group move / settle states.
+- NEW: Conga Line (C on keyboard, RS + D-Pad Up on pad, `conga_anywhere` on by default):
+  a single-file trail of up to 50 guests that follows the leader, with its own roles.
+- NEW: 28 emotes that only the fork had: bazooka, bearhug, bimbamboom, boneless, boop,
+  businessupfront, cicada, feelit, fistbump, fusionhah, gogopowerrangers, highfive,
+  hurtknee, illegal, imdiamond, infinitedab, itsdynamite, lastforever, laughitup,
+  merehuso, nevercantell, renegade, rollie, sayso, shakeit, shakesplit, spenddat,
+  toonystride. Catalog is now 1,075 emotes in 135 wheel pages, with their rdr/ folders
+  and 1,127 pose files.
+- NEW: the fork's newer pose plugin (vi-emotes-pose.asi 1.0.64) and its .ini.
+- NEW: the locker panel works while the Fortnite wheel is up (L or pad Y): arrows / D-Pad
+  move the cursor, LMB / pad A plays, F / pad X favourites, , . / LB RB / mouse 4-5 page
+  it, ESC or pad B closes it.
+- FIXED: the hitch pass from the v0.3.5 work: textures pre-warm one per frame and never
+  while the wheel is open, the music listener early-outs, prop ticks run at ~30 Hz,
+  measure() is memoised, the anim clock is a fixed step, and the long native loops in
+  recruit / end_sync / do_stop yield.
+- FIXED: reset (R / Shift+R / pad Square) and unload now also release the group and the
+  conga line, so no guest is left dancing after a reset.
+- Settings version 15 (adds conga_key, conga_pad, conga_key_mod, conga_pad_mod,
+  conga_anywhere, wheel_style; older settings are migrated).
+
+Known bugs
+- The wheel is navigated with keys / D-Pad / the right stick, not a mouse cursor: VISE does
+  not expose a cursor position to scripts, so the fork's mouse-cursor hit-testing is not
+  there. LMB plays the highlighted slot, MMB / RMB step the slots.
+- The Conga Line key combo cannot be rebound in the VISE menu yet (the settings are there,
+  the rebind action is not).
+- Grand Salute's firework burst is still not ported.
+- Not played through in game yet.
+
+In work
+- Conga key / pad rebinding in the VISE menu.
+- Real 3D effect meshes for the remaining emitters.
+
+discord : meow.ami
+TikTok : meowy.ami
+
+Feel free to contact me to report problems!

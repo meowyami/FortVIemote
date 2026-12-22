@@ -349,4 +349,189 @@ return {
     { id = "fn_friendly_wave_dd071ce2", label = "Friendly Wave", intro_s = 0.000000, loop_s = 1.800000, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = false, loop_wav = true, is_new = true, source_hash = "dd071ce2cbce7839fa0e32ecb5ac3f4c797df493495d81f4acff95244110c1a3", source_ids = {"asbeancharemotewave"} },
     { id = "fn_stadium_wave_5003a822", label = "Stadium Wave", intro_s = 0.000000, loop_s = 3.066667, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = false, loop_wav = true, is_new = true, source_hash = "5003a8222cf522aae9716c6af2c8e84b15391b68d4881bcd96dcb5fc084d84ba", source_ids = {"asbeancharemotemexwave"} },
     { id = "fn_thumbs_up_a36dcd14", label = "Thumbs Up", intro_s = 0.000000, loop_s = 3.266667, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = false, loop_wav = true, is_new = true, source_hash = "a36dcd1454457db716c7494ef4c66fc6a63c258ae0b0cc4040967dcd723be880", source_ids = {"asbeancharemotethumbsup"} },
+    -- ==== 28 emotes ported from VI-Emotes 2.0.1 (group emotes, Conga/Toony Stride and friends) ====
+    { id = "nevercantell", label = "You Never Can Tell", intro_s = 0.500, loop_s = 18.433, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = true, is_new = true,
+      group = { { clip = "nevercantell_j1", x = 0.0, y = 1.15, yaw = 180.0 } } },
+    -- group emote (Fortnite EID_FumeFleeceFade): you are Red in front center; up to 4 people within 3 m join in
+    -- Fortnite's double-V hero formation (verified against official preview frames & seq_1..seq_4 lunge sides):
+    -- Black & Yellow on the forward-outer wings, Pink & Blue staggered further back and slightly inward.
+    { id = "gogopowerrangers", label = "Go Go Power Rangers", intro_s = 3.700, loop_s = 6.667, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = false, is_new = true,
+      group = {
+        { clip = "gogopowerrangers_black", x = 1.35, y = -0.95, yaw = 0.0 },
+        { clip = "gogopowerrangers_yellow", x = -1.35, y = -0.95, yaw = 0.0 },
+        { clip = "gogopowerrangers_pink", x = 0.72, y = -1.85, yaw = 0.0 },
+        { clip = "gogopowerrangers_blue", x = -0.72, y = -1.85, yaw = 0.0 },
+      } },
+    -- 2-person group emotes (Fortnite). Roles: x right / y forward of you (metres), yaw counter-clockwise (degrees),
+    -- placed from Fortnite's GroupEmotePositionOffset / yaw offsets and checked on the clips (hands meet, no overlap).
+    -- solo = the waiting pose while nobody is within 3 m (one-shot emotes start when someone comes close).
+    -- touch = hands that meet: bone a (you) and b (partner), clip window t0-t1 (s) and the hand gap the dance has
+    -- there ({ t, fwd, right } m, Fortnite scale); the partner slides until the real hands match it.
+    { id = "bearhug", label = "Bear Hug", intro_s = 4.500, loop_s = 4.500, loops = false, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = false, is_new = true,
+      solo = "bearhug_wait",
+      jl_clips = { L2J = { player = "bearhug_j", partner = "bearhug_l" }, J2L = { player = "bearhug_l", partner = "bearhug_j" } },
+      group = { { clip = "bearhug_j1", x = 0.02, y = 1.10, yaw = 180.0,
+          -- Generic NPC fallback contacts (bearhug + bearhug_j1)
+          touch = {
+            { a = "SKEL_R_Hand", b = "SKEL_Spine5", one_sided = "a", avg_delta = true, t0 = 1.20, t1 = 2.76, t_probe = 1.75, lead = 0.26, tail = 0.26,
+              gap = { { 1.75, 0.165, -0.070 } }, ez = 0.100 },
+            { a = "SKEL_L_Hand", b = "SKEL_Spine3", one_sided = "a", avg_delta = true, t0 = 1.20, t1 = 2.76, t_probe = 1.75, lead = 0.26, tail = 0.26,
+              gap = { { 1.75, 0.145, -0.088 } }, ez = 0.055 },
+            { a = "SKEL_Spine5", b = "SKEL_R_Hand", one_sided = "b", avg_delta = true, t0 = 1.20, t1 = 2.76, t_probe = 1.75, lead = 0.26, tail = 0.26,
+              gap = { { 1.75, 0.140, -0.072 } }, ez = -0.120 },
+            { a = "SKEL_Spine3", b = "SKEL_L_Hand", one_sided = "b", avg_delta = true, t0 = 1.20, t1 = 2.76, t_probe = 1.75, lead = 0.26, tail = 0.26,
+              gap = { { 1.75, 0.135, -0.110 } }, ez = -0.075 },
+          },
+          -- Lucia (bearhug_j) leads, Jason (bearhug_l) partner: character-keyed back targets (0.0mm clamp)
+          touch_l2j = {
+            { a = "SKEL_R_Hand", b = "SKEL_Spine5", one_sided = "a", avg_delta = true, exact_gap = true, t0 = 1.20, t1 = 2.76, t_probe = 1.75, lead = 0.28, tail = 0.28,
+              gap = { { 1.75, 0.145, -0.065 } }, ez =  0.095 },
+            { a = "SKEL_L_Hand", b = "SKEL_Spine2", one_sided = "a", avg_delta = true, exact_gap = true, t0 = 1.20, t1 = 2.76, t_probe = 1.75, lead = 0.28, tail = 0.28,
+              gap = { { 1.75, 0.095, -0.110 } }, ez =  0.095 },
+            { a = "SKEL_Spine4", b = "SKEL_R_Hand", one_sided = "b", avg_delta = true, exact_gap = true, t0 = 1.20, t1 = 2.76, t_probe = 1.75, lead = 0.28, tail = 0.28,
+              gap = { { 1.75, 0.105,  0.005 } }, ez = -0.115 },
+            { a = "SKEL_Spine2", b = "SKEL_L_Hand", one_sided = "b", avg_delta = true, exact_gap = true, t0 = 1.20, t1 = 2.76, t_probe = 1.75, lead = 0.28, tail = 0.28,
+              gap = { { 1.75, 0.070, -0.115 } }, ez = -0.055 },
+          },
+          -- Jason (bearhug_l) leads, Lucia (bearhug_j) partner: exact 180-deg rigid mirror of touch_l2j
+          touch_j2l = {
+            { a = "SKEL_Spine5", b = "SKEL_R_Hand", one_sided = "b", avg_delta = true, exact_gap = true, t0 = 1.20, t1 = 2.76, t_probe = 1.75, lead = 0.28, tail = 0.28,
+              gap = { { 1.75, 0.145, -0.065 } }, ez = -0.095 },
+            { a = "SKEL_Spine2", b = "SKEL_L_Hand", one_sided = "b", avg_delta = true, exact_gap = true, t0 = 1.20, t1 = 2.76, t_probe = 1.75, lead = 0.28, tail = 0.28,
+              gap = { { 1.75, 0.095, -0.110 } }, ez = -0.095 },
+            { a = "SKEL_R_Hand", b = "SKEL_Spine4", one_sided = "a", avg_delta = true, exact_gap = true, t0 = 1.20, t1 = 2.76, t_probe = 1.75, lead = 0.28, tail = 0.28,
+              gap = { { 1.75, 0.105,  0.005 } }, ez =  0.115 },
+            { a = "SKEL_L_Hand", b = "SKEL_Spine2", one_sided = "a", avg_delta = true, exact_gap = true, t0 = 1.20, t1 = 2.76, t_probe = 1.75, lead = 0.28, tail = 0.28,
+              gap = { { 1.75, 0.070, -0.115 } }, ez =  0.055 },
+          },
+        } } },
+    { id = "highfive", label = "High Five", intro_s = 1.667, loop_s = 1.667, loops = false, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = false, is_new = true,
+      solo = "highfive_wait", group = { { clip = "highfive", x = 0.75, y = 0.70, yaw = 140.0,
+          touch = { { a = "SKEL_R_Hand", b = "SKEL_R_Hand", t0 = 0.58, t1 = 0.74, t_probe = 0.69, lead = 0.32, tail = 0.30, gap = { { 0.69, -0.050, -0.014 } } } } } } },
+    { id = "fusionhah", label = "Fusion! Hah!!", intro_s = 7.400, loop_s = 7.400, loops = false, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = false, is_new = true,
+      solo = "fusionhah_wait", group = { { clip = "fusionhah_j1", x = -1.35, y = 0.0, yaw = 0.0,
+          touch = {
+            { a = "SKEL_R_Finger13", b = "SKEL_L_Finger13", t0 = 4.05, t1 = 5.75, t_probe = 4.50, lead = 0.40, tail = 0.30, gap = { { 4.50, -0.002, 0.055 } } },
+            { a = "SKEL_L_Finger13", b = "SKEL_R_Finger13", t0 = 4.05, t1 = 5.75, t_probe = 4.50, lead = 0.40, tail = 0.30, gap = { { 4.50, -0.004, 0.048 } } },
+          } } } },
+    { id = "lastforever", label = "Last Forever", intro_s = 0.667, loop_s = 11.633, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = false, loop_wav = true, is_new = true,
+      group = { { clip = "lastforever_j1", x = 1.5, y = 0.0, yaw = 0.0 } } },
+    { id = "shakesplit", label = "Shake & Split", intro_s = 4.167, loop_s = 4.167, loops = false, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = false, is_new = true,
+      solo = "shakesplit_wait", group = { { clip = "shakesplit_j1", x = 0.0, y = 1.10, yaw = 180.0,
+          touch = { { a = "SKEL_R_Hand", b = "SKEL_R_Hand", t0 = 0.85, t1 = 1.88, t_probe = 1.52, lead = 0.35, tail = 0.30, gap = { { 1.52, -0.009, 0.092 } } } } } } },
+    { id = "feelit", label = "Feel It", intro_s = 1.367, loop_s = 7.967, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = true, is_new = true,
+      group = { { clip = "feelit_j1", x = 0.0, y = 1.0, yaw = 180.0,
+          touch = {
+            { a = "SKEL_L_Hand", b = "SKEL_R_Hand", t0 = 0.90, t1 = 2.95, t_probe = 1.80, lead = 0.30, tail = 0.25, gap = { { 1.80, -0.078, 0.000 } } },
+            { a = "SKEL_R_Hand", b = "SKEL_L_Hand", t0 = 0.65, t1 = 3.00, t_probe = 1.80, lead = 0.30, tail = 0.25, gap = { { 1.80, -0.083, 0.000 } } },
+            { a = "SKEL_R_Hand", b = "SKEL_L_Hand", t0 = 8.55, t1 = 9.30, t_probe = 8.95, lead = 0.30, tail = 0.25, gap = { { 8.95, -0.083, 0.000 } } },
+            { a = "SKEL_L_Hand", b = "SKEL_R_Hand", t0 = 8.95, t1 = 9.30, t_probe = 9.20, lead = 0.25, tail = 0.25, gap = { { 9.20, -0.089, 0.000 } } },
+          } } } },
+    -- Fortnite-direct group emotes (.vian 4, from the Fortnite files). Spots and gaps measured on the Fortnite
+    -- clips with group_geo.py (VIEmotes_fnexport): Fist Bump = EID_OysterKnock (_Sync / _Sync_Follower), knuckles
+    -- meet at 0.77 s with 1.40 m between the two (Fortnite's preview spacing); Boop! = EID_Betty (_Sync / _Sync_Follower),
+    -- your index fingertip on their nose at 2.65 s with 1.00 m between you. Only your arm reaches for it (one_sided = "a": their
+    -- head is not a hand, so splitting the reach left half of a height difference unreached), the spot still follows it (place).
+    -- nose = true: the target is the partner's real nose tip, measured on its face when the emote starts
+    -- (vx.nose_target): the Fortnite gap aimed at the height of the head bone, the mouth / chin on GTA faces.
+    { id = "fistbump", label = "Fist Bump", intro_s = 3.667, loop_s = 3.667, loops = false, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = false, is_new = true,
+      solo = "fistbump_wait", group = { { clip = "fistbump_j1", x = 0.04, y = 1.40, yaw = 180.0,
+          touch = { { a = "SKEL_R_Hand", b = "SKEL_R_Hand", t0 = 0.70, t1 = 0.85, t_probe = 0.77, lead = 0.30, tail = 0.30, gap = { { 0.77, -0.210, 0.096 } } } } } } },
+    { id = "boop", label = "Boop!", intro_s = 5.733, loop_s = 5.733, loops = false, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = false, is_new = true,
+      solo = "boop_wait", group = { { clip = "boop_j1", x = 0.0, y = 1.00, yaw = 180.0,
+          touch = { { a = "SKEL_R_Finger13", b = "SKEL_Head", t0 = 2.55, t1 = 2.75, t_probe = 2.65, lead = 0.35, tail = 0.30, gap = { { 2.65, -0.092, 0.000 } }, ez = -0.004,
+              one_sided = "a", place = true, nose = true } } } } },
+    -- Illegal = EID_AprilBevie (fortnite.gg preview): you hold your right hand out (illegal_wait, Fortnite's
+    -- Player1_Intro) until someone comes; then you dance holding right hands, face to face 1.30 m apart (Fortnite
+    -- offset X = 130.3): _Sync (Player1) and _Sync_Follower (Player2) on the same clock, the hands held all loop long.
+    { id = "illegal", label = "Illegal", intro_s = 0.000, loop_s = 6.767, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = false, loop_wav = true, is_new = true,
+      solo = "illegal_wait", group = { { clip = "illegal_j1", x = 0.02, y = 1.30, yaw = 180.0,
+          touch = { { a = "SKEL_R_Hand", b = "SKEL_R_Hand", t0 = 0.00, t1 = 6.76, t_probe = 3.30, lead = 0.30, tail = 0.30, gap = { { 3.30, -0.125, 0.019 } } } } } } },
+    -- Bazooka = EID_GoodGravy (Leader / Joiner, fortnite.gg preview): side by side, both facing the same way, the
+    -- partner on your left (Fortnite offset X = -70 with yaws +90 / -90 from facing each other); at 3.6 s it
+    -- kicks you aside, at 4.7-5.2 s you shake right hands. At 0.70 m the GTA bodies went through each other (arm
+    -- joints 7 cm apart at 5.9 s), so 0.82 m, and min_dist keeps the handshake probe from pulling it back in: the
+    -- arms reach the rest (hand IK).
+    { id = "bazooka", label = "Bazooka", intro_s = 0.400, loop_s = 11.967, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = true, is_new = true,
+      group = { { clip = "bazooka_j1", x = -0.82, y = 0.0, yaw = 0.0, min_dist = 0.80,
+          touch = { { a = "SKEL_R_Hand", b = "SKEL_R_Hand", t0 = 4.70, t1 = 5.20, t_probe = 4.77, lead = 0.30, tail = 0.25,
+              gap = { { 4.77, 0.020, -0.015 }, { 5.17, 0.002, -0.060 } } } } } } },
+    -- Business Up Front = EID_Bargain_Y5KHN: a group emote in Fortnite. Alone you hold Fortnite's waiting pose
+    -- (businessupfront_wait); with someone 1.35 m in front (EID_Bargain_Sync_Follower, offset X = 135) you shake
+    -- right hands at 0.5-1.3 s, then the dance (EID_Bargain_Sync), 6.33 s once.
+    { id = "businessupfront", label = "Business Up Front", intro_s = 6.333, loop_s = 6.333, loops = false, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = false, is_new = true,
+      solo = "businessupfront_wait", group = { { clip = "businessupfront_j1", x = 0.0, y = 1.35, yaw = 180.0,
+          touch = { { a = "SKEL_R_Hand", b = "SKEL_R_Hand", t0 = 0.60, t1 = 1.25, t_probe = 0.95, lead = 0.30, tail = 0.25, gap = { { 0.95, -0.079, 0.078 } }, ez = 0.005 } } } } },
+    -- Toony Stride = EID_BombaToon (fortnite.gg preview): followers (EID_BombaToonFollower, the same stride) walk in
+    -- single file behind you, 1.1 m apart; when you walk they follow your path (trail = true, vx.group_move_tick).
+    -- 50 places: people you walk past join the end of the line.
+    { id = "toonystride", label = "Toony Stride", intro_s = 0.533, loop_s = 11.467, loops = true, move = true, move_speed = 1.533, forward_only = true, intro_wav = true, loop_wav = true, is_new = true,
+      group = {
+        { clip = "toonystride", x = 0.0, y = -1.1, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -2.2, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -3.3, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -4.4, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -5.5, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -6.6, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -7.7, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -8.8, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -9.9, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -11.0, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -12.1, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -13.2, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -14.3, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -15.4, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -16.5, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -17.6, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -18.7, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -19.8, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -20.9, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -22.0, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -23.1, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -24.2, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -25.3, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -26.4, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -27.5, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -28.6, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -29.7, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -30.8, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -31.9, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -33.0, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -34.1, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -35.2, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -36.3, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -37.4, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -38.5, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -39.6, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -40.7, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -41.8, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -42.9, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -44.0, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -45.1, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -46.2, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -47.3, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -48.4, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -49.5, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -50.6, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -51.7, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -52.8, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -53.9, yaw = 0.0, trail = true },
+        { clip = "toonystride", x = 0.0, y = -55.0, yaw = 0.0, trail = true },
+      } },
+    -- solo Fortnite emotes added with the game update of 20/12/2026 (music: Fortnite's own intro / loop waves)
+    { id = "hurtknee", label = "Hurt Knee", intro_s = 12.400, loop_s = 12.400, loops = false, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = false, is_new = true },
+    { id = "merehuso", label = "Me Rehuso", intro_s = 0.367, loop_s = 9.167, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = true, is_new = true },
+    { id = "cicada", label = "Cicada", intro_s = 0.600, loop_s = 5.367, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = true, is_new = true },
+    { id = "spenddat", label = "Spend Dat", intro_s = 0.433, loop_s = 10.667, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = true, is_new = true },
+    { id = "shakeit", label = "Shake It", intro_s = 0.633, loop_s = 12.800, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = true, is_new = true },
+    -- nine famous Fortnite emotes the mod lacked (Dance Moves = Default Dance, already here) (work/top10 of the export pipeline, 20/12/2026)
+    { id = "laughitup", label = "Laugh It Up", intro_s = 1.667, loop_s = 7.467, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = true, is_new = true },
+    { id = "renegade", label = "The Renegade", intro_s = 0.000, loop_s = 12.900, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = false, loop_wav = true, is_new = true },
+    { id = "sayso", label = "Say So", intro_s = 0.000, loop_s = 8.600, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = false, loop_wav = true, is_new = true },
+    { id = "boneless", label = "Boneless", intro_s = 0.000, loop_s = 3.200, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = false, loop_wav = true, is_new = true },
+    { id = "infinitedab", label = "Infinite Dab", intro_s = 0.700, loop_s = 1.000, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = true, loop_wav = true, is_new = true },
+    { id = "rollie", label = "Rollie", intro_s = 0.000, loop_s = 13.267, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = false, loop_wav = true, is_new = true },
+    { id = "itsdynamite", label = "It's Dynamite!", intro_s = 0.000, loop_s = 8.433, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = false, loop_wav = true, is_new = true },
+    { id = "imdiamond", label = "I'm Diamond", intro_s = 0.000, loop_s = 8.433, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = false, loop_wav = true, is_new = true },
+    { id = "bimbamboom", label = "Bim Bam Boom", intro_s = 0.000, loop_s = 7.767, loops = true, move = false, move_speed = 0.000, forward_only = true, intro_wav = false, loop_wav = true, is_new = true },
 }

@@ -1,14 +1,25 @@
-# VI Emotes – Fortnite Add-On (1,047 Emotes)
+# VI Emotes – Fortnite Add-On (1,075 Emotes)
 
-> **v0.3.4 (2026-12-22) — works now.** The release build is `v0.3.4.zip` (the hotfix-2 build); it loads in
-> game (confirmed in `vise.log`: `1047 emotes in 131 wheel pages`, `ready: hold B ...`,
-> `[VI FX] ready`). Release notes: [`CHANGELOG.md`](CHANGELOG.md).
-> Download: [`v0.3.4`](https://github.com/meowyami/FortVIemote/releases/tag/v0.3.4).
+> **v0.3.5 (2026-12-22) — prerelease (WIP).** The build is `v0.3.5.zip`. It compiles and
+> loads, it has not been played through in game yet. Release notes: [`CHANGELOG.md`](CHANGELOG.md),
+> [`RELEASE-v0.3.5.txt`](RELEASE-v0.3.5.txt).
+> Download: [`v0.3.5`](https://github.com/meowyami/FortVIEmote/releases/tag/v0.3.5).
 > Drop `plugins/` and `scripts/` into your GTA VI / VISE folder.
 
-An Modified version of  **[VI Emotes v1.2.1](https://github.com/skicarver522/VI-Emotes)** (GTA VI, VISE) that extends the
-emote wheel from 129 to **1,047 emotes** (129 original + **918 Fortnite**), adds a **redesigned emote wheel with
-instant search**, a cleaner HUD, a locker panel and source-timed visual effects
+An modified version of **[VI Emotes v1.2.1](https://github.com/skicarver522/VI-Emotes)** (GTA VI, VISE) that
+extends the emote wheel from 129 to **1,075 emotes** (129 original + 946 Fortnite), with the
+**VI-Emotes 2.0.1 Fortnite wheel** as the default wheel, group emotes, a Conga Line, a locker
+panel, favourites, instant search and source-timed visual effects.
+
+### What's new in v0.3.5
+
+- **The Fortnite wheel is the default** (`wheel_style = "FORTNITE"`): the fork's wheel art,
+  fonts and timings. `wheel_style = "CLASSIC"` brings back the GTA VI night wheel.
+- **Group emotes** and the **Conga Line** (C / RS + D-Pad Up).
+- **28 more emotes** the fork had, 1,075 in total, 135 wheel pages.
+- The fork's newer pose plugin (`vi-emotes-pose.asi` 1.0.64).
+- The locker works under the Fortnite wheel too (L / pad Y).
+- Settings version 15.
 
 > Fan project, non-commercial. Fortnite is a trademark of Epic Games. See [Credits & licenses](#credits--licenses).
 

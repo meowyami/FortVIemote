@@ -1,5 +1,37 @@
 # Changelog
 
+## v0.3.5 — 2026-12-22 (prerelease, WIP)
+
+- **New: the wheel is now the VI-Emotes 2.0.1 Fortnite wheel** (`wheel_style = "FORTNITE"`,
+  the default): fn_wheel_base / fn_sel / fn_arc / fn_glow / fn_vignette art, HeadingNow
+  86/76 + Burbank fonts, its Intro 0.25 s / Outro 0.05 s / slot 0.15 s / page 0.15 s
+  timings, the page tab with L1/R1 (or L2/R2) pills, animated page dots, the emote name in
+  the hub, a type tag (GROUP EMOTE / EXPERIMENTAL PROP / TRAVERSAL EMOTE / NEW EMOTE /
+  LOOPING), the page counter and the two hint lines. The old GTA VI night wheel is kept as
+  `wheel_style = "CLASSIC"` (VISE menu > VI Emotes > Wheel style).
+- **New: group emotes** ported from the fork: partner fill / watch / release, the hand-touch
+  IK probe, the fixed Jason/Lucia offsets, partner distance limits, group move and settle.
+- **New: Conga Line** (C / RS + D-Pad Up, `conga_anywhere` on by default): a single-file
+  trail of up to 50 guests with its own roles.
+- **New: 28 emotes only the fork had** (bazooka, bearhug, bimbamboom, boneless, boop,
+  businessupfront, cicada, feelit, fistbump, fusionhah, gogopowerrangers, highfive,
+  hurtknee, illegal, imdiamond, infinitedab, itsdynamite, lastforever, laughitup,
+  merehuso, nevercantell, renegade, rollie, sayso, shakeit, shakesplit, spenddat,
+  toonystride) → **1,075 emotes, 135 wheel pages, 1,127 pose files**.
+- **New:** the fork's newer pose plugin (`vi-emotes-pose.asi` 1.0.64) and its `.ini`.
+- **New:** the locker works under the Fortnite wheel (L / pad Y); arrows move, LMB plays,
+  F favourites, , . / LB RB / mouse 4-5 page it, ESC / pad B closes it.
+- **New:** the fork's wheel sounds (open / nav / page / play / close) with ours as fallback.
+- **Fixed:** the hitch pass: textures pre-warm one per frame (never while the wheel is
+  open), the music listener early-outs, prop ticks ~30 Hz, `measure()` memoised, a fixed
+  anim step, yields inside the long native loops.
+- **Fixed:** reset and unload release the group and the conga line.
+- **Settings version 15** (conga_key, conga_pad, conga_key_mod, conga_pad_mod,
+  conga_anywhere, wheel_style; older settings migrate).
+- **Known:** the wheel is driven by keys / D-Pad / right stick, not a mouse cursor (VISE
+  exposes no cursor position); the conga combo cannot be rebound in the VISE menu yet;
+  Grand Salute's firework burst is still not ported. Not played through in game yet.
+
 ## v0.3.4 — 2026-12-22 (release, hotfix 2 build)
 
 - **Fixed: `require() module exceeds source size limit`** (vise.log, vi_emotes.luau:31). The
