@@ -99,13 +99,47 @@ local pending = {}
 local pending_volume = nil
 local menu_seen_vol = nil
 local menu_vol_preview = nil
+-- Fortnite wheel state, declared here so M.opened/M.tick (defined earlier) can reach it.
+-- Filled in by the Fortnite wheel section further down.
+local FW
+local fw_load_fonts
+
+local function ulog(msg)
+    pcall(function()
+        if type(vise) == "table" and type(vise.log) == "function" then
+            vise.log("VI Emotes UI: " .. tostring(msg))
+        end
+    end)
+end
 
 local function get_ui()
-    return deps.get_ui()
+    if not deps then
+        return nil
+    end
+    local ok, u = pcall(deps.get_ui)
+    if ok and type(u) == "table" then
+        return u
+    end
+    return nil
+end
+
+local function sync_on()
+    if not deps or not deps.get_sync then
+        return false
+    end
+    local ok, v = pcall(deps.get_sync)
+    return ok and v == true
 end
 
 local function get_settings()
-    return deps.get_settings()
+    if not deps then
+        return nil
+    end
+    local ok, s = pcall(deps.get_settings)
+    if ok and type(s) == "table" then
+        return s
+    end
+    return nil
 end
 
 local function sound(name)
@@ -385,7 +419,7 @@ local function fold(s)
 end
 
 local function ensure_corpus()
-    local list = deps.get_all()
+    local list = if deps and deps.get_all then deps.get_all() else nil
     if type(list) ~= "table" then
         list = {}
     end
@@ -711,9 +745,9 @@ function M.opened()
     locker_slot = 1
     locker_mode = "page"
     local u = get_ui()
-    local pages_ = deps.get_pages()
+    local pages_ = if deps and deps.get_pages then deps.get_pages() else nil
     local pc = if pages_ then #pages_ else 0
-    if type(u.page) ~= "number" or u.page < 1 or u.page > math.max(1, pc) then
+    if u and (type(u.page) ~= "number" or u.page < 1 or u.page > math.max(1, pc)) then
         u.page = 1
     end
 end
@@ -724,8 +758,10 @@ function M.closed()
     -- FW.open_t is left alone: the Fortnite wheel fades out over 50 ms
     if #query > 0 then
         local u = get_ui()
-        u.page = 1
-        u.slot = nil
+        if u then
+            u.page = 1
+            u.slot = nil
+        end
     end
     query = ""
     focused = false
@@ -743,7 +779,8 @@ end
 
 function M.tick(step)
     -- advance the wheel animation clock (the caller already normalises `step`)
-    if FW.open_t > 0.0 or (get_ui() and get_ui().wheel_open) then
+    local u = get_ui()
+    if FW.open_t > 0.0 or (u and u.wheel_open) then
         FW.tick_anim(step)
     end
     anim = (anim + (tonumber(step) or 0.0)) % 3600.0
@@ -825,8 +862,8 @@ function M.page(n)
     if #query > 0 then
         return rpages[n]
     end
-    local pages_ = deps.get_pages()
-    local pg = if pages_ then pages_[n] else nil
+    local pages_ = (if deps.get_pages then deps.get_pages() else nil) or {}
+    local pg = pages_[n]
     return if pg then pg.emotes else nil
 end
 
@@ -837,7 +874,7 @@ function M.page_count(): number
     if #query > 0 then
         return #rpages
     end
-    local pages_ = deps.get_pages()
+    local pages_ = if deps.get_pages then deps.get_pages() else nil
     return if pages_ then #pages_ else 0
 end
 
@@ -1336,15 +1373,18 @@ function M.draw_wheel(vw, vh)
     end
     local u = get_ui()
     local st = get_settings()
-    if st and st.wheel_style ~= "CLASSIC" then
+    if not u or not st then
+        return
+    end
+    if st.wheel_style ~= "CLASSIC" then
         local okf, err = pcall(M.draw_wheel_fn, vw, vh)
         if okf then
             return
         end
-        vise.log("VI Emotes UI: Fortnite wheel failed, using the classic wheel: " .. tostring(err))
+        ulog("Fortnite wheel failed, using the classic wheel: " .. tostring(err))
     end
-    local pages_ = deps.get_pages() or {}
-    local all = deps.get_all() or {}
+    local pages_ = (if deps.get_pages then deps.get_pages() else nil) or {}
+    local all = all_emotes()
     local k = math.min(vh / 1080.0, vw / 1500.0)
     local size = math.min(vw * 0.56, vh * 0.58)
     local cx, cy = vw * 0.30, vh * 0.50
@@ -1546,7 +1586,7 @@ function M.draw_wheel(vw, vh)
     if pinned then
         xr = chip_right(xr, 30 * k, "PINNED", C_GOLD, f_chip, k, true)
     end
-    if deps.get_sync() then
+    if sync_on() then
         xr = chip_right(xr, 30 * k, "SYNC", C_CORAL, f_chip, k, true)
     end
     xr = chip_right(xr, 30 * k, if locker_open then "LOCKER" else "LOCKER  Y", if locker_open then C_PALM else C_MUTED, f_chip, k, locker_open)
@@ -1825,6 +1865,9 @@ function M.draw_hud(vw, vh)
     end
     local u = get_ui()
     local st = get_settings()
+    if not u or not st then
+        return
+    end
     if u.wheel_open then
         return
     end
@@ -1914,7 +1957,7 @@ function M.draw_hud(vw, vh)
     end
 
     if type(u.sync_count) == "number" and u.sync_count > 0 then
-        local hint = if deps.get_sync() then `  ({st.sync_key} to stop)` else ""
+        local hint = if sync_on() then `  ({st.sync_key} to stop)` else ""
         next_bottom = card(next_bottom, C_GOLD, `NPC SYNC  {u.sync_count} DANCING`, {}, `Nearby NPCs dance with you{hint}`)
     end
     if type(u.playing) == "string" and u.playing ~= "" then
@@ -1978,7 +2021,7 @@ function M.draw_menu()
         page = ((page - 1) % pages_n) + 1
     end
     local win_open = u.wheel_open == true
-    local sync_on = deps.get_sync() == true
+    local sync_is_on = sync_on()
     local sync_key = string.upper(tostring(st.sync_key or "Y"))
 
     -- the VISE window follows the same night palette as the wheel: ink plate, coral edge,
@@ -2030,7 +2073,7 @@ function M.draw_menu()
         end
         local list = M.page(page)
         local count = if list then #list else 0
-        local pages_ = deps.get_pages()
+        local pages_ = if deps.get_pages then deps.get_pages() else nil
         local pg = if pages_ then pages_[page] else nil
         local pg_title = if pg and pg.title then tostring(pg.title) else ""
         ui_.text(string.format("%s  -  Page %d / %d  -  %d emotes", pg_title, page, math.max(1, pages_n), count))
@@ -2061,7 +2104,7 @@ function M.draw_menu()
         if ui_.button("Reset / Unstuck") then
             queue({ kind = "reset" })
         end
-        ui_.text(if sync_on then "NPC sync: ON" else "NPC sync: OFF")
+        ui_.text(if sync_is_on then "NPC sync: ON" else "NPC sync: OFF")
         ui_.text("In the wheel: LMB play/select | RMB close | MMB next slot")
         ui_.text("MOUSE4/5 page | Wheel page | Shift+Wheel slot | Alt+Wheel volume")
         ui_.text("Keyboard in wheel: arrows select, MINUS/EQUALS volume +/-5%")
@@ -2077,7 +2120,7 @@ end
 -- 0.15 s, EntryActive 0.15 s, TabNext/TabLast 0.15 s.
 -- ---------------------------------------------------------------------------
 
-local FW = {
+FW = {
     dir = UI_DIR .. "fn/",
     fonts = {},
     open_t = 0.0,
@@ -2089,7 +2132,7 @@ local FW = {
     dot_k = {},
 }
 
-local function fw_load_fonts()
+fw_load_fonts = function()
     if FW.fonts_done or (FW.font_tries or 0) >= 4 then
         return
     end
@@ -2135,7 +2178,7 @@ local function fw_with_font(f, fn)
     end
     if not okf then
         -- a font or layout failure must never break the wheel frame
-        vise.log("VI Emotes UI: fortnite wheel draw: " .. tostring(err))
+        ulog("fortnite wheel draw: " .. tostring(err))
     end
 end
 
@@ -2188,11 +2231,12 @@ function FW.on_open(is_open)
     if is_open then
         FW.open_t = 0.0
         local u = get_ui()
-        FW.last_slot = u.slot
+        local slot = if u then u.slot else nil
+        FW.last_slot = slot
         FW.seg_t = 0.0
         FW.page_t = 1.0
         for i = 1, SLOTS do
-            FW.slot_a[i] = if u.slot == i then 1.0 else 0.0
+            FW.slot_a[i] = if slot == i then 1.0 else 0.0
         end
     end
 end
@@ -2209,20 +2253,22 @@ function FW.tick_anim(step)
         dt = 1.0 / 60.0
     end
     local u = get_ui()
-    if u.wheel_open then
+    local wheel_open = u and u.wheel_open == true
+    if wheel_open then
         FW.open_t = math.min(1.0, FW.open_t + dt / 0.25)   -- Intro: 0.250s
     else
         FW.open_t = math.max(0.0, FW.open_t - dt / 0.05)   -- Outro: 0.050s
     end
-    if u.slot ~= FW.last_slot then
-        FW.last_slot = u.slot
+    local slot = if u then u.slot else nil
+    if slot ~= FW.last_slot then
+        FW.last_slot = slot
         FW.seg_t = 0.0
     else
         FW.seg_t = math.min(1.0, FW.seg_t + dt / 0.15)
     end
     FW.page_t = math.min(1.0, FW.page_t + dt / 0.15)
     for i = 1, SLOTS do
-        local target = if u.slot == i then 1.0 else 0.0
+        local target = if slot == i then 1.0 else 0.0
         local cur = FW.slot_a[i]
         if cur < target then
             FW.slot_a[i] = math.min(target, cur + dt / 0.15)
@@ -2236,7 +2282,10 @@ end
 function M.draw_wheel_fn(vw, vh)
     local u = get_ui()
     local st = get_settings() or {}
-    local pages_ = deps.get_pages() or {}
+    if not u or not deps then
+        return
+    end
+    local pages_ = (if deps.get_pages then deps.get_pages() else nil) or {}
     local n_pages = #pages_
     local list_for = function(p)
         local pg = pages_[p]
@@ -2440,7 +2489,7 @@ function M.draw_wheel_fn(vw, vh)
         fw_text_centered(cx, page_y, `{u.page} / {n_pages}`, 0.78, 0.84, 0.96, 0.90 * alpha_all)
     end)
 
-    local sync_txt = if deps.get_sync and deps.get_sync() then "NPC SYNC: ON" else "NPC SYNC"
+    local sync_txt = if sync_on() then "NPC SYNC: ON" else "NPC SYNC"
     local bar_y = cy + base_size * 0.545
     local pad_lr = if st.pad_page_mode == "BUMPERS" then "LB/RB" else "LT/RT"
     local fw_pinned = pinned

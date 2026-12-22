@@ -1,0 +1,38 @@
+v0.3.5 hotfix 1 — 2026-12-22 (prerelease)
+
+The v0.3.5 prerelease did not run: the UI module crashed on its first tick. This build
+fixes that. Still a prerelease — it has not been played through in game yet.
+
+Changelog
+- FIXED: "lib/vi_emotes_ui.luau:746: attempt to index nil with 'open_t'" and
+  "vi_emotes.luau:5020 ... on_tick handler stopped" (vise.log). The Fortnite wheel's
+  state table (FW) was declared further down the file than the tick/opened functions
+  that used it, so FW was nil when the tick ran. FW is now forward-declared at the top
+  of the module and filled in by the Fortnite wheel section. Same for fw_load_fonts.
+- FIXED: "lib/vi_emotes_ui.luau:773: attempt to index nil with 'open_t'" (Luau UI
+  failed). The UI module now survives being ticked/drawn before the main script has
+  attached (deps is nil): every deps.* read is guarded and the draws simply return.
+- FIXED: the same crash on the other calls the tick made: FW.on_open / FW.tick_anim now
+  tolerate a nil ui table, and M.closed / M.opened no longer index nil.
+- FIXED: the HUD/tick/input calls into the UI module from vi_emotes.luau are wrapped in
+  pcall, so a UI error can never stop the whole on_tick handler again; the error is
+  logged once as "VI Emotes: ui ... failed".
+- FIXED: the Fortnite wheel's log lines use a guarded logger (vise.log was indexed
+  directly in the fallback path).
+- Settings version stays 15.
+
+Known bugs
+- The wheel is navigated with keys / D-Pad / right stick, not a mouse cursor (VISE
+  exposes no cursor position).
+- The conga key combo cannot be rebound in the VISE menu yet.
+- Grand Salute's firework burst is still not ported.
+- Not played through in game yet.
+
+In work
+- Conga key / pad rebinding in the VISE menu.
+- Real 3D effect meshes for the remaining emitters.
+
+discord : meow.ami
+TikTok : meowy.ami
+
+Feel free to contact me to report problems!

@@ -4808,8 +4808,11 @@ local function block_wheel_controls()
 end
 
 local function page_slots(): number
-    local page = vx.UIX.page(ui.page)
-    return if page then #page else 0
+    local ok, page = pcall(vx.UIX.page, ui.page)
+    if not ok or type(page) ~= "table" then
+        return 0
+    end
+    return #page
 end
 
 local function select_slot(slot: number?)
@@ -4823,8 +4826,8 @@ local function select_slot(slot: number?)
 end
 
 local function change_page(delta: number)
-    local count = vx.UIX.page_count()
-    if count == 0 then
+    local okc, count = pcall(vx.UIX.page_count)
+    if not okc or type(count) ~= "number" or count == 0 then
         return
     end
     ui.page = ((ui.page - 1 + delta) % count) + 1
@@ -4842,7 +4845,10 @@ local function open_wheel(open: boolean)
     ui.wheel_open = open
     wheel_scroll = 0
     if open then
-        vx.UIX.opened()
+        local ok_o, err_o = pcall(vx.UIX.opened)
+        if not ok_o then
+            vise.log(TAG .. "ui opened failed: " .. string.sub(tostring(err_o), 1, 160))
+        end
         -- settle pad buttons so anything already held when opening does not trigger at once
         for _, btn in ipairs({ "LB", "RB", "LT", "RT", "B", "X", "Y", settings.conga_pad }) do
             local d = pad_down(btn)
@@ -4850,7 +4856,10 @@ local function open_wheel(open: boolean)
             pad_prev[btn] = d
         end
     else
-        vx.UIX.closed()
+        local ok_c, err_c = pcall(vx.UIX.closed)
+        if not ok_c then
+            vise.log(TAG .. "ui closed failed: " .. string.sub(tostring(err_c), 1, 160))
+        end
         block_grace_t = 0.20
     end
     pcall(vise.events.emit, "vi_emotes:pose", { cmd = "wheel", open = if open then "1" else "0" })
@@ -4869,7 +4878,14 @@ local function wheel_input()
     if settings.pad_button ~= "Y" and pad_pressed("Y") then
         enqueue({ kind = "sync" })
     end
-    local action, chosen = vx.UIX.input()
+    local ok_in, action, chosen = pcall(vx.UIX.input)
+    if not ok_in then
+        vx.ui_input_errors = (vx.ui_input_errors or 0) + 1
+        if vx.ui_input_errors <= 3 or vx.ui_input_errors % 300 == 0 then
+            vise.log(TAG .. "ui input failed (#" .. vx.ui_input_errors .. "): " .. string.sub(tostring(action), 1, 160))
+        end
+        action, chosen = nil, nil
+    end
     if action == "play" and chosen then
         open_wheel(false)
         wheel_cancelled = true
@@ -4881,7 +4897,8 @@ local function wheel_input()
         wheel_cancelled = true
         return
     end
-    local typing = vx.UIX.is_typing()
+    local okt, typing_v = pcall(vx.UIX.is_typing)
+    local typing = okt and typing_v == true
     local shift = key_down("SHIFT") or key_down("LSHIFT") or key_down("RSHIFT")
     local alt = key_down("ALT") or key_down("LALT") or key_down("RALT")
     local reset_kb = settings.wheel_key ~= "R" and shift and key_pressed("R") and not typing
@@ -4899,7 +4916,7 @@ local function wheel_input()
         if alt then
             vx.apply_volume(settings.music_volume + wheel_scroll * 0.05)
         elseif shift and not typing then
-            vx.UIX.step_slot(-wheel_scroll)
+            pcall(vx.UIX.step_slot, -wheel_scroll)
         else
             -- Fortnite convention: scroll down (negative delta) = next page (+1), scroll up = previous (-1)
             change_page(-wheel_scroll)
@@ -4965,7 +4982,14 @@ end
 
 vise.on_tick(function(dt: number)
     local step = if dt > 0 and dt < 0.5 then dt else 1 / 60
-    local uix_actions = vx.UIX.take()
+    local ok_take, uix_actions = pcall(vx.UIX.take)
+    if not ok_take then
+        vx.ui_take_errors = (vx.ui_take_errors or 0) + 1
+        if vx.ui_take_errors <= 3 or vx.ui_take_errors % 300 == 0 then
+            vise.log(TAG .. "ui take failed (#" .. vx.ui_take_errors .. "): " .. string.sub(tostring(uix_actions), 1, 160))
+        end
+        uix_actions = nil
+    end
     if uix_actions then
         for _, action in ipairs(uix_actions) do
             local kind = action.kind
@@ -5017,7 +5041,13 @@ vise.on_tick(function(dt: number)
             end
         end
     end
-    vx.UIX.tick(step)
+    if not vx.uix_tick_dead then
+        local ok_t, err_t = pcall(vx.UIX.tick, step)
+        if not ok_t then
+            vx.uix_tick_dead = true
+            vise.log(TAG .. "ui tick stopped: " .. string.sub(tostring(err_t), 1, 160))
+        end
+    end
     if vx.walk_reset then
         vx.walk_reset = false
         walk_asked = false
@@ -5185,8 +5215,12 @@ vise.on_tick(function(dt: number)
             end
         elseif hold_down then
             hold_down = false
-            if ui.wheel_open and not vx.UIX.is_pinned() then
-                local emote = vx.UIX.selected(ui.page, ui.slot)
+            local okp, pinned_now = pcall(vx.UIX.is_pinned)
+            if ui.wheel_open and not (okp and pinned_now == true) then
+                local oks, emote = pcall(vx.UIX.selected, ui.page, ui.slot)
+                if not oks then
+                    emote = nil
+                end
                 open_wheel(false)
                 ui_sound("close")
                 if emote then
@@ -5202,7 +5236,8 @@ vise.on_tick(function(dt: number)
                 end
             end
         end
-        if ui.wheel_open and vx.UIX.is_pinned() and not down then
+        local okp2, pinned_now2 = pcall(vx.UIX.is_pinned)
+        if ui.wheel_open and okp2 and pinned_now2 == true and not down then
             wheel_input()
         end
     end
@@ -5527,14 +5562,23 @@ vise.ui.on_hud(function()
         pcall(vise.ui.draw_image, prewarm_list[prewarm_idx], 0, 0, 1, 1, 1, 1, 1, 0)
         prewarm_idx += 1
     end
-    if ui.wheel_open then
-        vx.guarded("wheel_ui", vx.UIX.draw_wheel, vw, vh)
-    else
-        -- the Fortnite wheel fades out over 50 ms (Outro): keep drawing it until it is gone
-        if vx.UIX.fw_open and vx.UIX.fw_open() then
+    -- One pcall around the whole HUD body: a draw failure must never take the HUD callback down.
+    local ok_d, err_d = pcall(function()
+        if ui.wheel_open then
             vx.guarded("wheel_ui", vx.UIX.draw_wheel, vw, vh)
+        else
+            -- the Fortnite wheel fades out over 50 ms (Outro): keep drawing it until it is gone
+            if vx.UIX.fw_open and vx.UIX.fw_open() then
+                vx.guarded("wheel_ui", vx.UIX.draw_wheel, vw, vh)
+            end
+            vx.guarded("hud_ui", vx.UIX.draw_hud, vw, vh)
         end
-        vx.guarded("hud_ui", vx.UIX.draw_hud, vw, vh)
+    end)
+    if not ok_d then
+        vx.ui_draw_errors = (vx.ui_draw_errors or 0) + 1
+        if vx.ui_draw_errors <= 3 or vx.ui_draw_errors % 300 == 0 then
+            vise.log(TAG .. "hud draw failed (#" .. vx.ui_draw_errors .. "): " .. string.sub(tostring(err_d), 1, 160))
+        end
     end
 end)
 

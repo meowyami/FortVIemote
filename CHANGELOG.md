@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.3.5 hotfix 1 — 2026-12-22 (prerelease)
+
+- **Fixed: the UI crashed on its first tick** (`lib/vi_emotes_ui.luau:746: attempt to index
+  nil with 'open_t'`, then `vi_emotes.luau:5020 ... on_tick handler stopped`). The
+  Fortnite wheel's state table `FW` was declared below `M.tick` / `M.opened` that used
+  it, so it was nil at runtime. It is now forward-declared at the top of the module and
+  filled in by the Fortnite wheel section (`fw_load_fonts` too).
+- **Fixed:** the module now survives being ticked/drawn before `attach()` has run: every
+  `deps.*` read is guarded and the draws return early instead of indexing nil.
+- **Fixed:** `FW.on_open` / `FW.tick_anim` / `M.opened` / `M.closed` tolerate a nil ui.
+- **Fixed:** the tick, input and HUD calls into the UI module are wrapped in `pcall`, so a
+  UI error can no longer stop the whole on_tick handler; it logs once.
+- Settings version stays 15.
+
+
 ## v0.3.5 — 2026-12-22 (prerelease, WIP)
 
 - **New: the wheel is now the VI-Emotes 2.0.1 Fortnite wheel** (`wheel_style = "FORTNITE"`,
