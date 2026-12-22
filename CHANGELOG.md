@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.3.4-hotfix1 — 2026-12-22
+
+- **New: visual effects can be switched off.** A "Visual effects (FX)" toggle in the VISE
+  menu (VI Emotes) turns every effect sprite off; the effects module clears its state and
+  stops drawing/probing, so it costs nothing while off. The state is sent to the module at
+  startup and on each toggle (event `vi_emotes:pose` cmd `fx`), no reload needed.
+- Settings version 14.
+
 ## v0.3.4 — 2026-12-22 (prerelease)
 
 - **Fixed: v0.3.3 did not load.** `vi_emotes.luau` had grown past Luau's per-chunk local

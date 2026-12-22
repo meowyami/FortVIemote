@@ -1,8 +1,9 @@
 # VI Emotes – Fortnite Add-On (1,047 Emotes)
 
-> **v0.3.4 (2026-12-22, prerelease)** — release notes: see [`CHANGELOG.md`](CHANGELOG.md).
+> **v0.3.4-hotfix1 (2026-12-22)** — release notes: see [`CHANGELOG.md`](CHANGELOG.md).
 > The ready-to-install build is attached to the GitHub release
 > [`v0.3.4`](https://github.com/meowyami/FortVIemote/releases/tag/v0.3.4) as `v0.3.4.zip`
+> (hotfix 1: `v0.3.4-hotfix1.zip` on the same release).
 > (drop `plugins/` and `scripts/` into your GTA VI / VISE folder).
 
 An Modified version of  **[VI Emotes v1.2.1](https://github.com/skicarver522/VI-Emotes)** (GTA VI, VISE) that extends the
