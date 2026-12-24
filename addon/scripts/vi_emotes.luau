@@ -332,6 +332,11 @@ for i, e in ipairs(RDR_SORTED) do
         icon = RDR_DIR .. id .. "/icon.png",
         is_new = e.is_new == true,
         is_experimental = e.is_experimental == true,
+        -- VI-Emotes 2.0.1 group-emote data (the builder used to drop these: every new group emote
+        -- ran its leader clip alone instead of the waiting pose / partner clips / touch IK)
+        group = if type(e.group) == "table" and #e.group > 0 then e.group else nil,
+        solo = if type(e.solo) == "string" and e.solo ~= "" then e.solo else nil,
+        jl_clips = if type(e.jl_clips) == "table" then e.jl_clips else nil,
         fx = FX_HAS and FX_HAS[id] == true or false,
         hash = fallback_by_name[slug(label)]
             or (if #fallback_dances > 0 then fallback_dances[(i - 1) % #fallback_dances + 1] else DEFAULT_DANCE),
@@ -3965,6 +3970,7 @@ local function stop_player(ped: string?)
     end
     current = nil
     current_posed = false
+    vx.group_waiting = nil
     walking = false
     ui.walking = false
     ui.playing = nil
@@ -4036,17 +4042,28 @@ local function do_play(emote, from_sync: boolean?)
     walk_phase = 0.0
 
     local posed = pose_usable(emote)
+    -- VI-Emotes 2.0.1: a group emote holds its solo/waiting pose while nobody is within 3 m
+    local wait_solo = false
+    if posed and type(emote.group) == "table" and emote.solo then
+        local wx, wy, wz = coords(ped)
+        wait_solo = wx ~= nil and #vx.group_candidates(ped, wx, wy :: number, wz :: number) == 0
+    end
     if posed then
         if not current then
             clear_tasks(ped, true)
         end
         set_player_anim_lock(ped, true)
         set_ik_enabled(ped, false)
-        pose_play(ped, emote.pose)
+        local played_clip = if wait_solo then emote.solo else vx.pick_group_player_clip(ped, emote)
+        if wait_solo then
+            vx.group_player_clip = nil
+            vx.group_jl_dir = nil
+        end
+        pose_play(ped, played_clip)
         if emote.walk then
             prime_walk(ped, emote.walk_speed)
         end
-        vise.log(TAG .. "pose: " .. emote.pose)
+        vise.log(TAG .. "pose: " .. tostring(played_clip))
     else
         if current and current_posed then
             pose_stop(ped)
@@ -4061,6 +4078,23 @@ local function do_play(emote, from_sync: boolean?)
             return
         end
     end
+    -- group emotes end Party Mode NPC sync (the partners are handled by the group system)
+    if emote.group and (sync_on or #guest_list > 0) then
+        end_sync(false)
+        if settings.party_group_toast then
+            toast("Party Mode off (group emote)")
+        end
+    end
+    -- VI-Emotes 2.0.1: a group emote (Conga Line included) starts its partner machinery
+    if posed and type(emote.group) == "table" and #emote.group > 0 and not wait_solo then
+        vx.group_start(ped, emote)
+    elseif #vx.partner_list > 0 or vx.partner_emote then
+        vx.group_release()
+    end
+    vx.group_waiting = if wait_solo then emote else nil
+    if wait_solo and settings.group_wait_toast then
+        toast(`{emote.label}: waiting for someone within {vx.GROUP_RADIUS} m`)
+    end
     current = emote
     current_posed = posed
     current_t = 0
@@ -4069,22 +4103,18 @@ local function do_play(emote, from_sync: boolean?)
     else
         prop_stop(ped)
     end
-    -- VI-Emotes 2.0.1: a group emote (Conga Line included) starts its partner machinery
-    if posed and type(emote.group) == "table" and #emote.group > 0 then
-        if not (vx.group_fr and vx.partner_emote == emote and #vx.partner_list > 0) then
-            vx.group_start(ped, emote)
-        end
-    end
     start_health = health(ped)
     last_emote = emote
     ui.playing = emote.label
     ui_sound("play")
     local x, y, z = coords(ped)
-    if x then
+    if wait_solo then
+        music_stop()
+    elseif x then
         music_start(emote, x, y :: number, z :: number)
     end
 
-    if sync_on or #guest_list > 0 or (settings.party_auto and emote.party) then
+    if not wait_solo and not emote.group and (sync_on or #guest_list > 0 or (settings.party_auto and emote.party)) then
         if sync_emote ~= emote or (not from_sync and #guest_list > 0) then
             switch_guests(emote)
         end
@@ -4133,6 +4163,7 @@ local function do_reset()
         level_upright(ped)
     end
     vx.group_release()
+    vx.group_waiting = nil
     vx.group_moving = false
     vx.group_settle_until = 0
     vx.conga_emote = nil
@@ -5471,7 +5502,7 @@ vise.on_tick(function(dt: number)
         end
         -- one-shot emotes (RDR2 mod: loops=0) end with their intro (or one pass of the loop)
         local one_shot = if current.intro_s > 0 then current.intro_s else current.loop_s
-        if not current.loop and current.kind == "rdr" and current_t > one_shot + 0.1 then
+        if not current.loop and current.kind == "rdr" and current_t > one_shot + 0.1 and vx.group_waiting ~= current then
             do_stop(false)
         end
     end
