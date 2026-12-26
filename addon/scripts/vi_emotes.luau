@@ -8,10 +8,11 @@
 --   B (hold)            open the wheel, release B to play the highlighted emote
 --   B (tap)             stop the emote, or play the last one again
 --   In the wheel        1-8 pick a slot, 0 clears it (release = nothing happens),
---                       A-Z or / starts emote search (type a name), BACKSPACE deletes,
---                       TAB pins the wheel open and toggles typing, UP / DOWN move the
+--                       a tap on ALT opens the emote search (type a name), BACKSPACE deletes,
+--                       ALT again stops typing and keeps the results, UP / DOWN move the
 --                       selection, ENTER plays, ESC clears the search or closes the wheel,
---                       MOUSE WHEEL, COMMA / PERIOD or PAGE UP / PAGE DOWN change page,
+--                       the MOUSE WHEEL, COMMA / PERIOD or PAGE UP / PAGE DOWN change page,
+--                       ALT (held) + MOUSE WHEEL changes the emote volume (0 - 200 %),
 --                       the mouse (with vise-mnk mouse look) or the right stick aims
 --   Controller          hold D-pad LEFT to open the wheel, right stick aims,
 --                       LB / RB (L1 / R1) change page, B (Circle) cancels, A plays while pinned,
@@ -41,6 +42,29 @@ do
         vise.log("[VI Emotes] visual effects module not loaded: " .. tostring(mod))
     end
     REQ.fx = mod
+    -- particle effects (v0.3.6): own tick + HUD handlers, driven by the same events
+    REQ.vfx_ok, REQ.vfx = pcall(require, "vi_emotes_vfx")
+    if not REQ.vfx_ok then
+        vise.log("[VI Emotes] particle effects not loaded: " .. tostring(REQ.vfx))
+    end
+    do
+        local ok, mod = pcall(require, "vi_emotes_extra")
+        if ok then
+            REQ.extra = mod
+        else
+            vise.log("[VI Emotes] FPS booster not loaded: " .. tostring(mod))
+        end
+    end
+    REQ.lock = require("vi_emotes_locker")
+    do
+        local ok, mod = pcall(require, "vi_emotes_camera")
+        if ok then
+            REQ.cam = mod
+            mod.mode = "OFF"
+        else
+            vise.log("[VI Emotes] dance camera not loaded: " .. tostring(mod))
+        end
+    end
     REQ.list_ok, REQ.list = pcall(require, "vi_emotes_list")
     REQ.fn_ok, REQ.fn = pcall(require, "vi_emotes_fortnite")
 end
@@ -57,7 +81,7 @@ local UI_DIR = "vi_emotes/ui/"
 local RDR_DIR = "vi_emotes/rdr/"
 local FN_DIR = "vi_emotes/fortnite/"
 local MUSIC_DIR = "vi_emotes/music/"
-local SETTINGS_VERSION = 15
+local SETTINGS_VERSION = 16
 local MUSIC_GAIN = 0.55       -- overall music level (the menu volume multiplies this)
 local WALK_SPEED = 1.4        -- metres a second of GTA's walk (move rate 1)
 local DEFAULT_DANCE = 0xAF92DD46 -- stand_dance_techno_high: stand-in when there is no body animation
@@ -80,11 +104,21 @@ local DEFAULTS = {
     cancel_on_move = true,
     lock_rotation = true,    -- the character keeps facing where the emote started when you turn the camera
     music = true,            -- play the emote's music
-    music_volume = 1.0,      -- 0.25 .. 2
+    music_volume = 1.0,      -- 0 .. 2
     ui_sounds = true,        -- wheel tick / open / play sounds
     slow_wheel = false,      -- slow motion while the wheel is open (off by default)
+    recent = {},             -- the last emotes you played, newest first (RECENT category in the wheel)
     favourites = {},         -- emote ids marked as favourites in the wheel / locker
+    -- 0.3.8
+    loadouts = {},           -- four wheel sets of eight emote ids, one after the other
+    loadout = 1,             -- the active set
+    plays = {},              -- emote id -> how often you played it
+    quick_keys = true,       -- numpad 1-8 plays the active set without opening the wheel
+    dance_cam = "OFF",       -- OFF, ORBIT, FRONT
+    fx_amount = "HIGH",      -- how many particles: LOW, MEDIUM, HIGH
     fx = true,               -- source-timed visual effects (HUD sprites)
+    boost = "AUTO",          -- FPS booster: OFF, AUTO, LIGHT, STRONG
+    boost_target = 60,       -- frames a second AUTO aims for
     show_hud = false,        -- bottom status banner showing active emote and dancing NPC count
     wheel_in_vehicle = false,-- allow opening the emote wheel inside vehicles (off by default to keep car radio clean)
     quick_tap = false,       -- tap the wheel button to stop or replay the last emote (off by default: hold-only wheel)
@@ -119,7 +153,15 @@ local function load_settings()
         local version = tonumber(saved.version) or 1
         for k, v in pairs(saved) do
             if DEFAULTS[k] ~= nil and type(v) == type(DEFAULTS[k]) and k ~= "version" then
-                if k == "favourites" then
+                if k == "plays" then
+                    local clean = {}
+                    for id, n in pairs(v) do
+                        if type(id) == "string" and type(n) == "number" and n > 0 then
+                            clean[id] = math.floor(n)
+                        end
+                    end
+                    settings[k] = clean
+                elseif k == "favourites" or k == "recent" or k == "loadouts" then
                     local clean = {}
                     if type(v) == "table" then
                         for _, id in ipairs(v) do
@@ -128,7 +170,7 @@ local function load_settings()
                             end
                         end
                     end
-                    settings.favourites = clean
+                    settings[k] = clean
                 else
                     settings[k] = v
                 end
@@ -204,10 +246,21 @@ local function load_settings()
     end
     settings.sync_radius = math.clamp(math.floor(settings.sync_radius), 10, 500)
     settings.sync_max = math.clamp(math.floor(settings.sync_max), 1, 500)
-    settings.music_volume = math.clamp(settings.music_volume, 0.25, 2.0)
+    settings.music_volume = math.clamp(settings.music_volume, 0.0, 2.0)
     if settings.wheel_style ~= "CLASSIC" then
         settings.wheel_style = "FORTNITE"
     end
+    if settings.boost ~= "OFF" and settings.boost ~= "LIGHT" and settings.boost ~= "STRONG" then
+        settings.boost = "AUTO"
+    end
+    if settings.fx_amount ~= "LOW" and settings.fx_amount ~= "MEDIUM" then
+        settings.fx_amount = "HIGH"
+    end
+    settings.loadout = math.clamp(math.floor(tonumber(settings.loadout) or 1), 1, 4)
+    if settings.dance_cam ~= "ORBIT" and settings.dance_cam ~= "FRONT" then
+        settings.dance_cam = "OFF"
+    end
+    settings.boost_target = math.clamp(math.floor(settings.boost_target), 30, 240)
 end
 
 local function save_settings()
@@ -216,6 +269,11 @@ local function save_settings()
 end
 
 load_settings()
+for _, k in { "recent", "favourites", "loadouts", "plays" } do
+    if settings[k] == DEFAULTS[k] then
+        settings[k] = {} -- never write into the defaults
+    end
+end
 save_settings()
 
 -- ---------------------------------------------------------------------------
@@ -275,16 +333,16 @@ end
 -- Sorting is stable, so every existing page keeps its relative order.
 local RDR_SORTED = {}
 do
-    local ORDER = { "floss", "defaultdance", "orangejustice", "getgriddy", "electroswing", "take_the_l", "mikumiku", "dootdoot" }
+    local ORDER = { "floss", "defaultdance", "orangejustice", "getgriddy", "electroswing", "takethel", "mikumiku", "dootdoot" }
     local rank = {}
     for i, id in ipairs(ORDER) do
         rank[id] = i
     end
     local head, tail = {}, {}
-    for _, e in ipairs(RDR) do
-        local id = tostring(e.id or "")
-        if rank[id] then
-            head[#head + 1] = { r = rank[id], e = e }
+    for _, e in RDR do
+        local r = rank[e.id]
+        if r then
+            head[#head + 1] = { r = r, e = e }
         else
             tail[#tail + 1] = e
         end
@@ -295,9 +353,7 @@ do
     for _, h in ipairs(head) do
         RDR_SORTED[#RDR_SORTED + 1] = h.e
     end
-    for _, e in ipairs(tail) do
-        RDR_SORTED[#RDR_SORTED + 1] = e
-    end
+    table.move(tail, 1, #tail, #RDR_SORTED + 1, RDR_SORTED)
 end
 
 local FX_HAS: { [string]: boolean } = {}
@@ -310,37 +366,41 @@ do
     end
 end
 
-local rdr_emotes = {}
-for i, e in ipairs(RDR_SORTED) do
-    local label = tostring(e.label or e.id)
-    local id = tostring(e.id)
-    table.insert(rdr_emotes, {
-        label = label,
+-- VISE stops a callback (and this main chunk) after 120,000 steps. With more than 1,100 emotes every
+-- call in this loop counts: only what the wheel needs at once happens here, the rest (effect and
+-- object marks, stand-in dances, search index) follows a few emotes per tick in vx.enrich().
+local rdr_emotes = table.create(#RDR_SORTED)
+for i, e in RDR_SORTED do
+    local id = e.id
+    local dir = RDR_DIR .. id
+    rdr_emotes[i] = {
+        label = e.label or id,
         id = id,
         kind = "rdr",
         pose = id,
         party = true,
         loop = e.loops ~= false,
-        intro_s = tonumber(e.intro_s) or 0,
-        loop_s = tonumber(e.loop_s) or 0,
+        intro_s = e.intro_s or 0,
+        loop_s = e.loop_s or 0,
         walk = e.move == true,
-        walk_speed = tonumber(e.move_speed) or 0,
+        walk_speed = e.move_speed or 0,
         move_pose = e.move_pose or (id .. "_move"),
         forward_only = e.forward_only ~= false,
-        intro_wav = if e.intro_wav then RDR_DIR .. id .. "/intro.wav" else nil,
-        loop_wav = if e.loop_wav then RDR_DIR .. id .. "/loop.wav" else nil,
-        icon = RDR_DIR .. id .. "/icon.png",
-        is_new = e.is_new == true,
-        is_experimental = e.is_experimental == true,
+        intro_wav = if e.intro_wav then dir .. "/intro.wav" else nil,
+        loop_wav = if e.loop_wav then dir .. "/loop.wav" else nil,
+        icon = dir .. "/icon.png",
         -- VI-Emotes 2.0.1 group-emote data (the builder used to drop these: every new group emote
         -- ran its leader clip alone instead of the waiting pose / partner clips / touch IK)
-        group = if type(e.group) == "table" and #e.group > 0 then e.group else nil,
-        solo = if type(e.solo) == "string" and e.solo ~= "" then e.solo else nil,
-        jl_clips = if type(e.jl_clips) == "table" then e.jl_clips else nil,
-        fx = FX_HAS and FX_HAS[id] == true or false,
-        hash = fallback_by_name[slug(label)]
-            or (if #fallback_dances > 0 then fallback_dances[(i - 1) % #fallback_dances + 1] else DEFAULT_DANCE),
-    })
+        group = if e.group and #e.group > 0 then e.group else nil,
+        solo = if e.solo and e.solo ~= "" then e.solo else nil,
+        jl_clips = e.jl_clips,
+        original = e.original == true,
+        icon_series = e.icon_series,
+        is_new38 = e.new38,
+        timed_fx = FX_HAS[id] == true, -- effects cut to the frame: always at 100 % speed
+        fx = FX_HAS[id] == true,
+        hash = DEFAULT_DANCE,
+    }
 end
 
 local function scenario_emotes(list)
@@ -374,10 +434,8 @@ local function add_pages(title: string, list)
     local count = math.max(1, math.ceil(#list / SLOTS))
     for p = 1, count do
         local slice = {}
-        for i = (p - 1) * SLOTS + 1, math.min(p * SLOTS, #list) do
-            table.insert(slice, list[i])
-            table.insert(all_emotes, list[i])
-        end
+        table.move(list, (p - 1) * SLOTS + 1, math.min(p * SLOTS, #list), 1, slice)
+        table.move(slice, 1, #slice, #all_emotes + 1, all_emotes)
         if #slice > 0 then
             table.insert(pages, { title = title, emotes = slice })
         end
@@ -457,6 +515,7 @@ type GuestState = {
     freeze_at: number?,
     hp: number?,
     d2: number?,
+    pass: number?,
 }
 local guests: { [string]: GuestState } = {}
 local guest_list = {}       -- same handles, in order
@@ -508,6 +567,9 @@ end
 
 -- Redesigned wheel, search, HUD toast and status cards (scripts/lib/vi_emotes_ui.luau).
 -- Only two fields are added to vx: the main chunk is at Luau's 200-local limit.
+vx.speed = 1.0      -- emote speed of the player's own emote (0.5 .. 1.5, this session)
+vx.queue = {}       -- emotes that play after the current one
+vx.dj_on = false    -- Auto DJ: a new random dance every ~20 s
 vx.UIX = require("vi_emotes_ui")
 vx.UIX.attach({
     get_pages = function()
@@ -529,6 +591,24 @@ vx.UIX.attach({
         return current
     end,
     sound = ui_sound,
+    icon_ready = function(p)
+        return vx.icon_ready(p)
+    end,
+    get_queue = function()
+        return vx.queue
+    end,
+    get_speed = function()
+        return vx.speed
+    end,
+    get_options = function()
+        return vx.options()
+    end,
+    get_extra = function()
+        return REQ.extra
+    end,
+    get_dj = function()
+        return vx.dj_on
+    end,
 })
 
 -- Tell the effects module (lib/vi_emotes_fx.luau) whether effects are on. It listens for this
@@ -541,13 +621,51 @@ end
 -- Natives (script tick only)
 -- ---------------------------------------------------------------------------
 
+vx.fx_sync = fx_sync
+
+-- the slow part of the catalog, spread over the first ticks (see the note at rdr_emotes)
+function vx.enrich()
+    local dances = #fallback_dances
+    for i, e in rdr_emotes do
+        local id = e.id
+        e.fx = e.fx or (REQ.vfx_ok and REQ.vfx.has(id))
+        e.hash = fallback_by_name[slug(e.label)] or (if dances > 0 then fallback_dances[(i - 1) % dances + 1] else DEFAULT_DANCE)
+        if i % 40 == 0 then
+            vise.wait(0)
+        end
+    end
+    REQ.lock.catalog_ready = true
+    REQ.lock.dirty()
+    vise.log(TAG .. "catalog ready")
+    while true do
+        -- also picks up a changed list (extra wheel pages switched on or off)
+        local ok, done = pcall(vx.UIX.index_step, 25)
+        vise.wait(if ok and not done then 0 else 1000)
+    end
+end
+vise.on_tick(vx.enrich)
+vx.step = 1 / 60
+vx.m_age = 9
+
 local function call(name: string, sig: string, ...)
     return pcall(vise.native.call, name, sig, ...)
 end
 
+-- Tick counter: lets the handlers of one frame share native reads (player ped, pad fallback).
+-- Its own handler, so the counter keeps running even if another handler is retired by VISE.
+vx.tick_n = 0
+vise.on_tick(function()
+    vx.tick_n += 1
+end)
+
 local function player_ped(): string?
+    if vx.ped_tick == vx.tick_n then
+        return vx.ped_now
+    end
     local ok, ped = call("PLAYER::PLAYER_PED_ID", "->h")
     if ok and vise.native.handle_valid(ped) then
+        vx.ped_now = ped
+        vx.ped_tick = vx.tick_n
         return ped
     end
     return nil
@@ -838,10 +956,17 @@ local function set_pause_state(p: boolean)
     pcall(vise.events.emit, "vi_emotes:pose", { cmd = "pause", paused = if p then "1" else "0" })
 end
 
+vx.HEX = {}
+for i = 0, 255 do
+    vx.HEX[string.char(i)] = string.format("%02x", i)
+end
+vx.UNHEX = {} -- a table instead of a function: hundreds of handles arrive at once
+for i = 0, 255 do
+    vx.UNHEX[string.format("%02x", i)] = string.char(i)
+    vx.UNHEX[string.format("%02X", i)] = string.char(i)
+end
 local function hex_handle(h: string): string
-    return (string.gsub(h, ".", function(c)
-        return string.format("%02x", string.byte(c))
-    end))
+    return (string.gsub(h, "[%z\1-\255]", vx.HEX))
 end
 
 local function pose_usable(emote): boolean
@@ -866,6 +991,143 @@ local function pose_stop(ped: string?)
         pcall(vise.events.emit, "vi_emotes:pose", { cmd = "stop", ped = hex_handle(ped) })
     elseif not ped then
         pcall(vise.events.emit, "vi_emotes:pose", { cmd = "stop" })
+    end
+end
+
+-- Emote speed (- / + in the wheel). It is for dancing alone on the spot: walking emotes would slide,
+-- and NPC sync, group emotes and frame-timed effects need everyone on the same clock, so those
+-- always run at 100 %. The music keeps its own tempo.
+function vx.speed_now(): number
+    local e = current
+    if not e or not current_posed or e.walk or e.group or e.timed_fx or sync_on or #guest_list > 0 then
+        return 1.0
+    end
+    return vx.speed
+end
+
+function vx.speed_tick(ped: string, step: number)
+    local want = vx.speed_now()
+    if vx.speed_ped ~= ped or vx.speed_sent ~= want then
+        vx.speed_ped, vx.speed_sent = ped, want
+        vx.speed_again = 0.3
+    elseif vx.speed_again then
+        -- once more a moment later: a clip that was still loading had no slot for the first one
+        vx.speed_again -= step
+        if vx.speed_again > 0 then
+            return
+        end
+        vx.speed_again = nil
+    else
+        return
+    end
+    pcall(vise.events.emit, "vi_emotes:pose", { cmd = "rate", ped = hex_handle(ped), rate = string.format("%.2f", want) })
+end
+
+function vx.set_speed(delta: number)
+    vx.speed = math.floor(math.clamp(vx.speed + delta, 0.5, 1.5) * 10 + 0.5) / 10
+    ui_sound("nav")
+    toast(`Emote speed: {math.floor(vx.speed * 100 + 0.5)}%`)
+end
+
+-- newest first, no doubles; saved with the next settled settings write, not on the frame it starts
+function vx.remember(id: string?)
+    if type(id) ~= "string" or id == "" then
+        return
+    end
+    local list = { id }
+    for _, old in ipairs(settings.recent) do
+        if old ~= id and #list < 24 then
+            list[#list + 1] = old
+        end
+    end
+    settings.recent = list
+    settings.plays[id] = math.min(99999, (settings.plays[id] or 0) + 1)
+    REQ.lock.dirty()
+    vx.vol_save_t = 1.5
+end
+
+function vx.boost_label(): string
+    return `FPS booster: {settings.boost}  (press to switch)`
+end
+
+function vx.next_boost()
+    local modes = { "OFF", "AUTO", "LIGHT", "STRONG" }
+    settings.boost = modes[(table.find(modes, settings.boost) or 1) % #modes + 1]
+    save_settings()
+    vx.extra_sync()
+    ui_sound("nav")
+    toast("FPS booster: " .. settings.boost)
+    if vx.boost_relabel then
+        vx.boost_relabel()
+    end
+end
+
+-- the settings panel of the wheel (O, or click SETTINGS): { id, label, toggle, on } or { id, label, value }
+vx.OPTIONS = {
+    { id = "fx", label = "Effects", toggle = true },
+    { id = "fx_amount", label = "Effect amount", list = { "LOW", "MEDIUM", "HIGH" } },
+    { id = "music", label = "Emote music", toggle = true },
+    { id = "ui_sounds", label = "Wheel sounds", toggle = true },
+    { id = "party_auto", label = "NPCs join by themselves", toggle = true },
+    { id = "lock_rotation", label = "Keep facing direction", toggle = true },
+    { id = "slow_wheel", label = "Slow motion in the wheel", toggle = true },
+    { id = "boost", label = "FPS booster", list = { "OFF", "AUTO", "LIGHT", "STRONG" } },
+    { id = "boost_target", label = "FPS target", list = { 30, 45, 60, 90, 120 } },
+    { id = "dance_cam", label = "Dance camera", list = { "OFF", "ORBIT", "FRONT" } },
+    { id = "quick_keys", label = "Quick emotes on numpad 1-8", toggle = true },
+    { id = "wheel_style", label = "Wheel style", list = { "FORTNITE", "CLASSIC" } },
+}
+function vx.options()
+    for _, o in ipairs(vx.OPTIONS) do
+        if o.toggle then
+            o.on = settings[o.id] == true
+        else
+            o.value = tostring(settings[o.id])
+        end
+    end
+    return vx.OPTIONS
+end
+function vx.set_option(id: string, delta: number)
+    for _, o in ipairs(vx.OPTIONS) do
+        if o.id == id then
+            if o.toggle then
+                settings[id] = not settings[id]
+            else
+                local i = table.find(o.list, settings[id]) or 1
+                settings[id] = o.list[(i - 1 + (if delta < 0 then -1 else 1)) % #o.list + 1]
+            end
+            save_settings()
+            ui_sound("nav")
+            if id == "fx" then
+                vx.fx_sync()
+            elseif id == "music" then
+                if not settings.music then
+                    enqueue({ kind = "music_off" })
+                end
+            elseif id == "slow_wheel" then
+                enqueue({ kind = "time", scale = if settings.slow_wheel then 0.3 else 1.0 })
+            elseif id == "dance_cam" then
+                toast("Dance camera: " .. settings.dance_cam)
+            elseif id == "boost" or id == "boost_target" then
+                vx.extra_sync()
+            end
+            if vx.menu_refresh then
+                vx.menu_refresh(id)
+            end
+            return
+        end
+    end
+end
+
+function vx.toggle_dj()
+    vx.dj_on = not vx.dj_on
+    ui_sound("nav")
+    toast(if vx.dj_on then "Auto DJ: ON" else "Auto DJ: OFF")
+    if vx.dj_on and not current then
+        local e = vx.UIX.random(true, nil)
+        if e then
+            enqueue({ kind = "play", emote = e, dj = true })
+        end
     end
 end
 
@@ -940,7 +1202,7 @@ local function music_play(path: string, x: number, y: number, z: number): boolea
         return false
     end
     local ok, id = pcall(vise.audio.play_at, path, x, y, z + 0.8,
-        { near = 4, far = 45, volume = settings.music_volume * MUSIC_GAIN })
+        { near = 4, far = 45, volume = math.max(0.001, settings.music_volume * MUSIC_GAIN) })
     if ok and id then
         music.id = id
         music.path = path
@@ -965,7 +1227,7 @@ local function music_start(emote, x: number, y: number, z: number)
         music.last_vol = vol
         music.path = emote.intro_wav or emote.loop_wav
         ui.music_on = true
-        local imported = string.sub(emote.id or "", 1, 3) == "fn_"
+        local imported = string.sub(emote.id or "", 1, 3) == "fn_" or emote.original == true
         pcall(vise.events.emit, "vi_emotes:pose", {
             cmd = "music_play",
             intro = emote.intro_wav or "",
@@ -1004,6 +1266,10 @@ local function music_tick(ped: string?)
     -- No emote, no music: do not pay two native calls every single frame for a listener that
     -- nothing is playing through. (The listener is refreshed on the frame the music starts.)
     if not music.emote then
+        return
+    end
+    -- the plugin's player only needs the distance now and then, not four natives every frame
+    if music.plugin and vx.tick_n % 4 ~= 0 then
         return
     end
     local okc, cx, cy, cz = call("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
@@ -1068,457 +1334,19 @@ local function music_tick(ped: string?)
 end
 
 -- ---------------------------------------------------------------------------
--- Emote Props (spawns, ground-aligns, attaches & animates GTA VI world props)
--- ---------------------------------------------------------------------------
-
-type PropDef = {
-    models: { string },
-    bone: string?,          -- nil = ped root (-1, flat on ground); or bone tag e.g. "SKEL_R_Hand"
-    ox: number,
-    oy: number,
-    oz: number,
-    ground_align: boolean?, -- measure exact wheel/bottom Z via PLACE_OBJECT_ON_GROUND_PROPERLY once
-    seat_fwd: number?,      -- extra shift along chair's own facing direction (metres, + presses backrest into back)
-    rx: number,
-    ry: number,
-    rz: number,             -- base rotation in degrees (converted to radians for GTA VI)
-    track_hips: boolean?,   -- follow live SKEL_L_Thigh / SKEL_R_Thigh midpoint & yaw (zero timer drift!)
-    seat_z_max: number?,    -- ped-local hip Z below which ped is seated (above = hold idle_yaw during jump-in)
-    idle_yaw: number?,      -- waiting yaw (deg relative to ped forward) before ped lands on seat
-    max_guests: number?,
-}
-
-local PROP_DEFS: { [string]: PropDef } = {
-    officechariot = {
-        models = {
-            "prop_am_chair_office_01a",
-            "prop_am_chair_office_01b",
-            "prop_am_chair_office_04a",
-            "prop_am_chair_office_03a",
-            "prop_am_chair_office_07a",
-        },
-        bone = nil,
-        ox = 0.0,
-        oy = 0.0,
-        oz = 0.0, -- anchored flat on the ground via ground_align (wheels touch ground)
-        ground_align = true,
-        seat_fwd = 0.0, -- centered under live thighs so backrest sits cleanly behind Jason's back without clipping
-        rx = 0.0,
-        ry = 0.0,
-        rz = 180.0,
-        track_hips = true,
-        seat_z_max = -0.22,
-        idle_yaw = -180.0,
-        max_guests = 12,
-    },
-}
-
-type PedPropState = {
-    emote_id: string,
-    def: PropDef,
-    is_player: boolean,
-    model_i: number,
-    model_name: string?,
-    model_hash: string?,
-    stage: string,          -- "spawning" | "attached" | "failed"
-    obj: string?,
-    spawn_at: { number }?,
-    spawn_t: number,
-    tries: number,
-    bone_idx: number,
-    l_thigh_bone: number,
-    r_thigh_bone: number,
-    oz: number,
-    last_dx: number,
-    last_dy: number,
-    last_yaw: number,
-}
-
-local prop_clock = 0.0
-local prop_sweep_t = 0.0
-local ped_props: { [string]: PedPropState } = {}
-local prop_held: { [string]: string } = {}
-local prop_dying: { [string]: boolean } = {}
-local prop_orphans: { { at: { number }, model: string, t: number } } = {}
-local prop_leftover: { { h: string, tries: number } } = {}
-local prop_oz_cache: { [string]: number } = {}
-
-local function prop_idle_pose(def: PropDef): (number, number, number)
-    local yaw = def.idle_yaw or 0.0
-    local dx, dy = 0.0, 0.0
-    if def.seat_fwd and def.seat_fwd ~= 0.0 then
-        local rad = math.rad(yaw)
-        dx = -math.sin(rad) * def.seat_fwd
-        dy = math.cos(rad) * def.seat_fwd
-    end
-    return dx, dy, yaw
-end
-
-local function prop_resolve_hip_bones(ped: string, st: PedPropState)
-    if st.l_thigh_bone < 0 then
-        local ok, b = call("PED::GET_PED_BONE_INDEX", "h,u32->i32", ped, vise.joaat("SKEL_L_Thigh"))
-        if ok and type(b) == "number" and b >= 0 then
-            st.l_thigh_bone = b
-        end
-    end
-    if st.r_thigh_bone < 0 then
-        local ok, b = call("PED::GET_PED_BONE_INDEX", "h,u32->i32", ped, vise.joaat("SKEL_R_Thigh"))
-        if ok and type(b) == "number" and b >= 0 then
-            st.r_thigh_bone = b
-        end
-    end
-end
-
-local function prop_live_pose(ped: string, st: PedPropState): (number, number, number)
-    local def = st.def
-    if not def.track_hips then
-        return prop_idle_pose(def)
-    end
-    if st.l_thigh_bone < 0 or st.r_thigh_bone < 0 then
-        prop_resolve_hip_bones(ped, st)
-    end
-    if st.l_thigh_bone < 0 or st.r_thigh_bone < 0 then
-        return prop_idle_pose(def)
-    end
-    local okl, lwx, lwy, lwz = call("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "h,i32->v3", ped, st.l_thigh_bone)
-    local okr, rwx, rwy, rwz = call("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "h,i32->v3", ped, st.r_thigh_bone)
-    if not okl or not okr or type(lwx) ~= "number" or type(rwx) ~= "number" then
-        return prop_idle_pose(def)
-    end
-    if (lwx == 0.0 and lwy == 0.0 and lwz == 0.0) or (rwx == 0.0 and rwy == 0.0 and rwz == 0.0) then
-        return prop_idle_pose(def)
-    end
-    local oklo, lx, ly, lz = call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", ped, lwx, lwy, lwz)
-    local okro, rx, ry, rz = call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", ped, rwx, rwy, rwz)
-    if not oklo or not okro or type(lx) ~= "number" or type(rx) ~= "number" then
-        return prop_idle_pose(def)
-    end
-    local vx = (rx :: number) - (lx :: number)
-    local vy = (ry :: number) - (ly :: number)
-    if vx * vx + vy * vy < 0.0025 then
-        return prop_idle_pose(def)
-    end
-    local mz = ((lz :: number) + (rz :: number)) * 0.5
-    if mz > (def.seat_z_max or -0.22) then
-        -- Still standing / jumping onto the seat (or blending from another standing emote): hold chair calmly
-        return prop_idle_pose(def)
-    end
-    local mx = math.clamp(((lx :: number) + (rx :: number)) * 0.5, -0.28, 0.28)
-    local my = math.clamp(((ly :: number) + (ry :: number)) * 0.5, -0.28, 0.28)
-    local yaw_rad = math.atan2(vy, vx)
-    local dx, dy = mx, my
-    if def.seat_fwd and def.seat_fwd ~= 0.0 then
-        -- Facing unit vector in ped frame (+Y forward at yaw=0, +yaw CCW left): (-sin(yaw), cos(yaw))
-        dx += -math.sin(yaw_rad) * def.seat_fwd
-        dy += math.cos(yaw_rad) * def.seat_fwd
-    end
-    return dx, dy, math.deg(yaw_rad)
-end
-
-local function prop_delete_obj(h: string)
-    if prop_held[h] then
-        prop_held[h] = nil
-    end
-    if not exists(h) then
-        prop_dying[h] = nil
-        return
-    end
-    call("ENTITY::DETACH_ENTITY", "h,b,b->", h, false, false)
-    call("OBJECT::DELETE_OBJECT", "buf->", buffer.fromstring(h))
-    if exists(h) then
-        prop_dying[h] = true
-        table.insert(prop_leftover, { h = h, tries = 1 })
-    else
-        prop_dying[h] = nil
-    end
-end
-
-local function prop_find_at(at: { number }, radius: number, model_hash: string): string?
-    for _, mission in ipairs({ true, false }) do
-        local ok, h = call("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h",
-            at[1], at[2], at[3], radius, model_hash, 0, mission)
-        if ok and type(h) == "string" and vise.native.handle_valid(h) and exists(h) and prop_held[h] == nil and not prop_dying[h] then
-            local got, is_m = call("ENTITY::GET_ENTITY_MODEL", "h->u64", h)
-            if got and type(is_m) == "string" and string.upper(is_m) == string.upper(model_hash) then
-                return h
-            end
-        end
-    end
-    return nil
-end
-
-local function prop_pick_model(def: PropDef, start_i: number): (number?, string?, string?)
-    for i = start_i, #def.models do
-        local m = def.models[i]
-        local h64 = vise.mm3_64(m)
-        local ok, valid = call("STREAMING::IS_MODEL_VALID", "u64->b", h64)
-        if ok and valid == true then
-            call("STREAMING::REQUEST_MODEL", "u64->", h64)
-            return i, m, h64
-        end
-    end
-    return nil, nil, nil
-end
-
-local function prop_request_spawn(ped: string, st: PedPropState): boolean
-    if not st.model_hash then
-        return false
-    end
-    local px, py, pz = coords(ped)
-    if not px then
-        return false
-    end
-    local sx, sy, sz = px :: number, py :: number, (pz :: number) + 0.25
-    local ok, queued = call("VISE::_CREATE_OBJECT", "u64,v3,b->i32", st.model_hash :: string, sx, sy, sz, false)
-    if not ok or queued == 0 then
-        return false
-    end
-    st.spawn_at = { sx, sy, sz }
-    st.spawn_t = prop_clock
-    st.tries += 1
-    st.stage = "spawning"
-    return true
-end
-
-local function prop_attach_now(ped: string, st: PedPropState, dx: number, dy: number, yaw_deg: number)
-    if not st.obj then
-        return
-    end
-    local d = st.def
-    call(
-        "ENTITY::ATTACH_ENTITY_TO_ENTITY",
-        "h,h,i32,v3,v3,b,b,b,b,i32->",
-        st.obj :: string,
-        ped,
-        st.bone_idx,
-        d.ox + dx,
-        d.oy + dy,
-        st.oz,
-        math.rad(d.rx),
-        math.rad(d.ry),
-        math.rad(yaw_deg),
-        false,
-        false,
-        false,
-        false,
-        2
-    )
-    st.last_dx = dx
-    st.last_dy = dy
-    st.last_yaw = yaw_deg
-end
-
-local function prop_stop(ped: string)
-    local st = ped_props[ped]
-    if not st then
-        return
-    end
-    ped_props[ped] = nil
-    if st.obj then
-        prop_delete_obj(st.obj)
-    elseif st.stage == "spawning" and st.spawn_at and st.model_hash then
-        table.insert(prop_orphans, { at = st.spawn_at, model = st.model_hash, t = prop_clock })
-    end
-end
-
-local function prop_stop_all()
-    local keys = {}
-    for ped in pairs(ped_props) do
-        table.insert(keys, ped)
-    end
-    for _, ped in ipairs(keys) do
-        prop_stop(ped)
-    end
-end
-
-local function prop_guest_count(): number
-    local n = 0
-    for _, st in pairs(ped_props) do
-        if not st.is_player then
-            n += 1
-        end
-    end
-    return n
-end
-
-local function prop_start(ped: string, emote, is_player: boolean)
-    local def = if emote and type(emote.id) == "string" then PROP_DEFS[emote.id] else nil
-    if not def then
-        prop_stop(ped)
-        return
-    end
-    local existing = ped_props[ped]
-    if existing and existing.emote_id == emote.id then
-        existing.last_yaw = -99999.0
-        return
-    end
-    prop_stop(ped)
-    if not is_player and prop_guest_count() >= (def.max_guests or 12) then
-        return
-    end
-    local mi, mname, mhash = prop_pick_model(def, 1)
-    if not mi or not mhash then
-        vise.log(TAG .. "prop: no valid GTA VI model for " .. emote.id)
-        return
-    end
-    local bone_idx = -1
-    if def.bone and def.bone ~= "" and def.bone ~= "root" then
-        local okb, b = call("PED::GET_PED_BONE_INDEX", "h,u32->i32", ped, vise.joaat(def.bone))
-        if okb and type(b) == "number" and b >= 0 then
-            bone_idx = b
-        end
-    end
-    local st: PedPropState = {
-        emote_id = emote.id,
-        def = def,
-        is_player = is_player,
-        model_i = mi,
-        model_name = mname,
-        model_hash = mhash,
-        stage = "spawning",
-        obj = nil,
-        spawn_at = nil,
-        spawn_t = prop_clock,
-        tries = 0,
-        bone_idx = bone_idx,
-        l_thigh_bone = -1,
-        r_thigh_bone = -1,
-        oz = def.oz,
-        last_dx = -99999.0,
-        last_dy = -99999.0,
-        last_yaw = -99999.0,
-    }
-    if def.track_hips then
-        prop_resolve_hip_bones(ped, st)
-    end
-    ped_props[ped] = st
-    prop_request_spawn(ped, st)
-end
-
-local function prop_tick(step: number)
-    -- Nothing to do when no prop is alive: skip the pause check and the per-ped scans
-    if next(ped_props) == nil then
-        return
-    end
-    prop_clock += step
-    local paused = is_game_paused()
-    local dead_peds = {}
-    for ped, st in pairs(ped_props) do
-        if not exists(ped) then
-            table.insert(dead_peds, ped)
-        elseif st.stage == "spawning" then
-            if st.spawn_at and st.model_hash then
-                local found = prop_find_at(st.spawn_at, 0.45, st.model_hash)
-                if found then
-                    st.obj = found
-                    prop_held[found] = ped
-                    call("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", found, false, false, false)
-                    local oz = st.def.oz
-                    if st.def.ground_align then
-                        local okm, pm = call("ENTITY::GET_ENTITY_MODEL", "h->u64", ped)
-                        local ckey = (if okm and type(pm) == "string" then pm else "ped") .. "|" .. (st.model_name or "")
-                        local cached_oz = prop_oz_cache[ckey]
-                        if cached_oz == nil then
-                            local okp, placed = call("OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY", "h,b,b->b", found, false, false)
-                            local _, _, cz = coords(found)
-                            local _, _, pz = coords(ped)
-                            if okp and placed and cz and pz then
-                                local dz = (cz :: number) - (pz :: number)
-                                if dz >= -1.08 and dz <= -0.92 then
-                                    cached_oz = dz
-                                    prop_oz_cache[ckey] = dz
-                                    vise.log(TAG .. string.format("prop %s attached (ground_oz=%.3fm, thighs=%d/%d)", st.model_name or "?", dz, st.l_thigh_bone, st.r_thigh_bone))
-                                else
-                                    vise.log(TAG .. string.format("prop %s ground_oz=%.3fm out of flat range, using -1.01 (thighs=%d/%d)", st.model_name or "?", dz, st.l_thigh_bone, st.r_thigh_bone))
-                                end
-                            else
-                                vise.log(TAG .. string.format("prop %s ground probe ok=%s placed=%s, using -1.01 (thighs=%d/%d)", st.model_name or "?", tostring(okp), tostring(placed), st.l_thigh_bone, st.r_thigh_bone))
-                            end
-                        end
-                        oz = (cached_oz or -1.01) + st.def.oz
-                    end
-                    st.oz = oz
-                    st.stage = "attached"
-                    local dx, dy, rel_yaw = prop_live_pose(ped, st)
-                    prop_attach_now(ped, st, dx, dy, st.def.rz + rel_yaw)
-                elseif prop_clock - st.spawn_t > 3.5 then
-                    table.insert(prop_orphans, { at = st.spawn_at, model = st.model_hash, t = prop_clock })
-                    st.spawn_at = nil
-                    if st.tries < 2 then
-                        prop_request_spawn(ped, st)
-                    else
-                        local ni, nm, nh = prop_pick_model(st.def, st.model_i + 1)
-                        if ni and nh then
-                            st.model_i, st.model_name, st.model_hash, st.tries = ni, nm, nh, 0
-                            prop_request_spawn(ped, st)
-                        else
-                            st.stage = "failed"
-                            vise.log(TAG .. "prop spawn timed out for " .. st.emote_id)
-                        end
-                    end
-                end
-            else
-                if not prop_request_spawn(ped, st) and prop_clock - st.spawn_t > 3.5 then
-                    st.stage = "failed"
-                end
-            end
-        elseif st.stage == "attached" then
-            if not st.obj or not exists(st.obj :: string) then
-                if st.obj then
-                    prop_held[st.obj :: string] = nil
-                    st.obj = nil
-                end
-                st.tries = 0
-                prop_request_spawn(ped, st)
-            elseif st.def.track_hips and not paused then
-                local dx, dy, rel_yaw = prop_live_pose(ped, st)
-                local yaw = st.def.rz + rel_yaw
-                if math.abs(yaw - st.last_yaw) > 0.05
-                    or math.abs(dx - st.last_dx) > 0.002
-                    or math.abs(dy - st.last_dy) > 0.002
-                then
-                    prop_attach_now(ped, st, dx, dy, yaw)
-                end
-            end
-        end
-    end
-    for _, ped in ipairs(dead_peds) do
-        prop_stop(ped)
-    end
-
-    prop_sweep_t += step
-    local sweep_iv = if #prop_orphans > 0 or #prop_leftover > 0 then 0.15 else 0.5
-    if prop_sweep_t >= sweep_iv then
-        prop_sweep_t = 0.0
-        for i = #prop_orphans, 1, -1 do
-            local e = prop_orphans[i]
-            if prop_clock - e.t > 30.0 then
-                table.remove(prop_orphans, i)
-            else
-                local late = prop_find_at(e.at, 0.45, e.model)
-                if late then
-                    prop_delete_obj(late)
-                    table.remove(prop_orphans, i)
-                end
-            end
-        end
-        for i = #prop_leftover, 1, -1 do
-            local e = prop_leftover[i]
-            if not exists(e.h) or e.tries >= 6 then
-                prop_dying[e.h] = nil
-                table.remove(prop_leftover, i)
-            else
-                call("ENTITY::DETACH_ENTITY", "h,b,b->", e.h, false, false)
-                call("OBJECT::DELETE_OBJECT", "buf->", buffer.fromstring(e.h))
-                e.tries += 1
-            end
-        end
-    end
-end
-
--- ---------------------------------------------------------------------------
 -- NPC sync
 -- ---------------------------------------------------------------------------
+
+if REQ.extra then
+    REQ.extra.attach({ call = call })
+end
+
+-- the settings of the FPS booster
+function vx.extra_sync()
+    if REQ.extra then
+        REQ.extra.boost, REQ.extra.target = settings.boost, settings.boost_target
+    end
+end
 
 local function lock_guest_state(h: string, on: boolean, posed: boolean?)
     call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", h, on)
@@ -1541,15 +1369,12 @@ local function start_on_guest(h: string, emote): (boolean, boolean)
         call("TASK::TASK_STAND_STILL", "h,i32->", h, -1)
         set_ik_enabled(h, false)
         pose_play(h, emote.pose, { sync = "1" })
-        prop_start(h, emote, false)
         return true, true
     end
-    prop_stop(h)
     return start_scenario(h, emote.hash or DEFAULT_DANCE), false
 end
 
 local function release_guest(h: string)
-    prop_stop(h)
     local g = guests[h]
     if g and g.posed then
         pose_stop(h)
@@ -1613,7 +1438,6 @@ local function end_sync(allow_yield: boolean?)
 
     for idx, h in ipairs(to_release) do
         if not guests[h] then
-            prop_stop(h)
             if posed_map[h] then
                 pose_stop(h)
             end
@@ -1663,6 +1487,59 @@ end
 local sync_clock = 0.0
 local recruit_t = 0.0
 
+-- Changes the dance at the end of a loop, 20 s or a little more after it started
+function vx.dj_tick()
+    local e = current
+    if not vx.dj_on or not e or ui.wheel_open or not e.loop or e.group or walking or vx.conga_emote or #jobs > 0 then
+        return
+    end
+    local loop = if e.loop_s and e.loop_s > 0.5 then e.loop_s else 10.0
+    local due = (e.intro_s or 0) + math.max(1, math.ceil(20.0 / loop)) * loop
+    if current_t < math.min(due, 45.0) or sync_clock < (vx.dj_retry or 0) then
+        return
+    end
+    vx.dj_retry = sync_clock + 2.0 -- if the change is refused, do not ask again every frame
+    local nxt = vx.UIX.random(true, e)
+    if nxt then
+        enqueue({ kind = "play", emote = nxt, dj = true })
+    end
+end
+
+-- "Play next": the queue goes on at the end of a loop, but every emote gets at least 6 seconds
+function vx.enqueue_emote(e)
+    if #vx.queue >= 12 then
+        toast("The queue is full")
+        return
+    end
+    if not current then
+        enqueue({ kind = "play", emote = e })
+        toast(e.label)
+        return
+    end
+    vx.queue[#vx.queue + 1] = e
+    ui_sound("nav")
+    toast(`Next: {e.label} ({#vx.queue} waiting)`)
+end
+function vx.queue_tick()
+    local e = current
+    if #vx.queue == 0 or not e or not e.loop or walking or vx.conga_emote or vx.group_waiting or #jobs > 0 then
+        return false
+    end
+    local loop = if e.loop_s and e.loop_s > 0.5 then e.loop_s else 8.0
+    local due = (e.intro_s or 0) + math.max(1, math.ceil(6.0 / loop)) * loop
+    if vx.queue_for ~= e or vx.queue_n ~= #vx.queue then
+        -- added late in a long emote: wait for the end of the round that runs now
+        vx.queue_for, vx.queue_n = e, #vx.queue
+        local round = math.ceil(math.max(0.01, current_t - (e.intro_s or 0)) / loop)
+        vx.queue_due = math.max(due, (e.intro_s or 0) + round * loop)
+    end
+    if current_t < vx.queue_due then
+        return true
+    end
+    enqueue({ kind = "play", emote = table.remove(vx.queue, 1), keep_queue = true })
+    return true
+end
+
 -- Returns true if the NPC was hit by a vehicle, took damage, ragdolled, or died:
 -- in all of these cases they must be immediately unfrozen & released so they can be run over / die naturally.
 local function guest_hurt_or_dead(h: string, g: GuestState?): boolean
@@ -1679,12 +1556,15 @@ local function guest_hurt_or_dead(h: string, g: GuestState?): boolean
     return false
 end
 
-local function can_keep_guest(h: string, g: GuestState?): (boolean, boolean)
+local function can_keep_guest(h: string, g: GuestState?, light: boolean?): (boolean, boolean)
     if not exists(h) then
         return false, false
     end
     if guest_hurt_or_dead(h, g) then
         return false, true
+    end
+    if light then
+        return true, false
     end
     if in_vehicle(h) or is_attached_blocking(h) or flag("PED::IS_PED_SWIMMING", h) then
         return false, false
@@ -3613,7 +3493,11 @@ end
 local watch_cursor = 1
 
 local function maintain_one_guest(h: string, g: GuestState, px: number?, py: number?, pz: number?, r2: number, drop_r2: number): boolean
-    local keep, hurt = can_keep_guest(h, g)
+    -- dead / ragdoll / hit / hurt and the distance are checked every pass (0.15 s); vehicle, water,
+    -- broken-out tasks and the IK switch only every second one: about half the calls per guest
+    g.pass = (g.pass or 0) + 1
+    local light = g.posed and g.frozen == true and g.pass % 2 == 0
+    local keep, hurt = can_keep_guest(h, g, light)
     local d2 = g.d2 or 0
     if keep and px then
         local gx, gy, gz = coords(h)
@@ -3644,7 +3528,7 @@ local function maintain_one_guest(h: string, g: GuestState, px: number?, py: num
             g.frozen = true
         end
     end
-    if d2 <= 65 * 65 then
+    if d2 <= 65 * 65 and not light then
         if guest_broke_state(h, g) then
             enforce_guest_lock(h, g)
         elseif g.posed then
@@ -3953,9 +3837,6 @@ end
 local start_health = nil :: number?
 
 local function stop_player(ped: string?)
-    if ped then
-        prop_stop(ped)
-    end
     if ped and current then
         if current_posed then
             pose_stop(ped)
@@ -4022,7 +3903,7 @@ function vx.hold_rotation(ped: string, moving: boolean)
     end
 end
 
-local function do_play(emote, from_sync: boolean?)
+local function do_play(emote, from_sync: boolean?, from_dj: boolean?)
     local ped = player_ped()
     if not ped then
         return
@@ -4098,10 +3979,11 @@ local function do_play(emote, from_sync: boolean?)
     current = emote
     current_posed = posed
     current_t = 0
-    if posed then
-        prop_start(ped, emote, true)
-    else
-        prop_stop(ped)
+    vx.speed_sent = 1.0 -- the plugin starts every clip at 100 %
+    vx.speed_ped = ped
+    vx.speed_again = nil
+    if not from_dj and not from_sync then
+        vx.remember(emote.id)
     end
     start_health = health(ped)
     last_emote = emote
@@ -4150,7 +4032,6 @@ end
 
 local function do_reset()
     local ped = player_ped()
-    prop_stop_all()
     pose_stop(nil)
     music_stop()
     time_scale(1.0)
@@ -4330,17 +4211,11 @@ vise.events.on("vi_emotes:pose_status", function(msg: any)
         local d = tonumber(msg.delta)
         if ui.wheel_open and d and d ~= 0 then
             wheel_scroll += math.floor(d)
-            -- the locker reads the same notches when it is open
-            if vx.UIX.locker_scroll then
-                vx.UIX.locker_scroll(math.floor(d))
-            end
         end
     elseif msg.cmd == "stale" and type(msg.list) == "string" then
         for hex in string.gmatch(msg.list, "%x+") do
             if #hex == 32 then
-                local h = string.gsub(hex, "%x%x", function(byte)
-                    return string.char(tonumber(byte, 16) :: number)
-                end)
+                local h = (string.gsub(hex, "%x%x", vx.UNHEX))
                 if guests[h] then
                     vx.stale_pending[h] = true
                 end
@@ -4353,9 +4228,7 @@ vise.events.on("vi_emotes:pose_status", function(msg: any)
         end
         for hex in string.gmatch(msg.list, "%x+") do
             if #hex == 32 then
-                local h = string.gsub(hex, "%x%x", function(byte)
-                    return string.char(tonumber(byte, 16) :: number)
-                end)
+                local h = (string.gsub(hex, "%x%x", vx.UNHEX))
                 if vise.native.handle_valid(h) and not pool_peds_seen[h] then
                     pool_peds_seen[h] = true
                     table.insert(pool_peds, h)
@@ -4394,24 +4267,19 @@ local function wheel_style_label(): string
     return `Wheel style: {settings.wheel_style or "FORTNITE"}  (press to switch)`
 end
 
--- Emote music volume only (never game / engine volume): 25%..200% in settings.music_volume.
+-- Emote music volume only (never game / engine volume): 0%..200% in settings.music_volume.
 -- Used by the wheel meter and hotkeys, the VISE menu window slider and the menu action below.
 function vx.apply_volume(value)
     local v = tonumber(value) or settings.music_volume
     if v ~= v then
         v = settings.music_volume
     end
-    v = math.floor(math.clamp(v, 0.25, 2.0) * 100 + 0.5) / 100
-    if v < 0.25 then
-        v = 0.25
-    elseif v > 2.0 then
-        v = 2.0
-    end
+    v = math.floor(math.clamp(v, 0.0, 2.0) * 100 + 0.5) / 100
     if settings.music_volume == v then
         return
     end
     settings.music_volume = v
-    save_settings()
+    vx.vol_save_t = 0.6 -- written once the wheel / slider rests, not on every notch
     music.last_vol = -1.0
     if main_page then
         main_page:set_label("volume", volume_label())
@@ -4516,6 +4384,15 @@ if MenuBridge then
         main_page:add_action("conga", "Conga Line (C / RS+D-Pad Up)", "People nearby join behind you in single file while you walk a moving emote (Toony Stride and friends). Press again to stop the line.", function()
             enqueue({ kind = "conga" })
         end)
+        main_page:add_action("random", "Random emote (R in the wheel)", "Plays a random emote of the category the wheel shows (TAB changes it).", function()
+            local e = vx.UIX.random(false, current)
+            if e then
+                enqueue({ kind = "play", emote = e })
+            end
+        end)
+        main_page:add_action("dj", "Auto DJ on / off (P in the wheel)", "A new random dance every 20 seconds or so, always at the end of a loop. Moving stops the dance as usual; the DJ goes on with your next emote.", function()
+            vx.toggle_dj()
+        end)
         main_page:add_toggle("conga_anywhere", "Conga Line key outside the wheel", "The key / combo also works while the emote wheel is closed (OFF = only inside the wheel).", settings.conga_anywhere, function(on)
             settings.conga_anywhere = on
             save_settings()
@@ -4530,10 +4407,34 @@ if MenuBridge then
             settings.use_pose = on
             save_settings()
         end)
-        main_page:add_toggle("fx", "Visual effects (FX)", "Timed effect sprites for emotes that have them (Advanced Math glyphs, Grand Salute flash). Off: no effects at all.", settings.fx, function(on)
+        main_page:add_toggle("fx", "Visual effects (FX)", "Particle effects for emotes that have them (fire, snow, hearts, money, lightning ...). In the wheel, search for \"fx\" to list them. Off: no effects at all.", settings.fx, function(on)
             settings.fx = on
             save_settings()
             fx_sync()
+        end)
+        main_page:add_action("boost", vx.boost_label(), "AUTO thins out traffic, pedestrians and far details only while the frame rate is low. LIGHT / STRONG always do. OFF changes nothing.", vx.next_boost)
+        vx.menu_refresh = function(id)
+            if type(settings[id]) == "boolean" then
+                pcall(function()
+                    main_page:set_toggle(id, settings[id])
+                end)
+            elseif id == "boost" then
+                main_page:set_label("boost", vx.boost_label())
+            elseif id == "boost_target" then
+                main_page:set_label("boost_target", `FPS booster target: {settings.boost_target}`)
+            elseif id == "wheel_style" then
+                main_page:set_label("wheel_style", wheel_style_label())
+            end
+        end
+        vx.boost_relabel = function()
+            main_page:set_label("boost", vx.boost_label())
+        end
+        main_page:add_action("boost_target", `FPS booster target: {settings.boost_target}`, "Frames a second AUTO aims for.", function()
+            local t = { 30, 45, 60, 90, 120 }
+            settings.boost_target = t[(table.find(t, settings.boost_target) or 2) % #t + 1]
+            save_settings()
+            vx.extra_sync()
+            main_page:set_label("boost_target", `FPS booster target: {settings.boost_target}`)
         end)
         main_page:add_toggle("party_auto", "Auto-join party mode", "Nearby NPCs automatically join when you dance without pressing Y.", settings.party_auto, function(on)
             settings.party_auto = on
@@ -4546,9 +4447,9 @@ if MenuBridge then
                 enqueue({ kind = "music_off" })
             end
         end)
-        main_page:add_action("volume", volume_label(), "From 25% to 200%. The VI Emotes menu window (F4/Insert) also has a draggable emote volume slider and clickable wheel controls.", function()
-            local cur = math.clamp(settings.music_volume, 0.25, 2.0)
-            vx.apply_volume(if cur >= 2.0 then 0.25 else cur + 0.25)
+        main_page:add_action("volume", volume_label(), "From 0% to 200%. In the emote wheel: hold ALT and scroll. The VI Emotes menu window (F4/Insert) also has a draggable emote volume slider and clickable wheel controls.", function()
+            local cur = math.clamp(settings.music_volume, 0.0, 2.0)
+            vx.apply_volume(if cur >= 2.0 then 0.0 else cur + 0.25)
         end)
         main_page:add_toggle("ui_sounds", "Wheel UI sounds", "Navigation ticks and activation sound.", settings.ui_sounds, function(on)
             settings.ui_sounds = on
@@ -4608,7 +4509,7 @@ if MenuBridge then
         end)
 
         local search_page = bridge:add_menu("vi_emotes_search", "VI Emotes: Search", "")
-        search_page:add_action("tip", "Search the wheel: type A-Z", "Open the emote wheel and type a name to search every emote (TAB pins the wheel open, UP/DOWN or 1-8 pick a result, ENTER plays, ESC clears). Listed below: the first wheel pages that fit VISE's custom-menu limits.", function() end)
+        search_page:add_action("tip", "Search the wheel: press ALT", "Open the emote wheel, tap ALT and type a name to search every emote (ALT again stops typing, UP/DOWN or 1-8 pick a result, ENTER plays, ESC clears). Listed below: the first wheel pages that fit VISE's custom-menu limits.", function() end)
         -- Build the emote pages across ticks (one page per tick) with a fresh VISE 120,000-step
         -- budget per resume, yielding before the final sync. The rest of init stays tiny.
         -- VISE 0.8.0's menu bridge accepts at most 1024 JSON nodes (and 32 KiB), so the
@@ -4616,7 +4517,7 @@ if MenuBridge then
         vise.on_tick(function()
             local per = 20
             local total = math.ceil(#rdr_emotes / per)
-            local max_pages = 8
+            local max_pages = 7
             local p = 1
             while p <= total and p <= max_pages do
                 if #(bridge:to_json()) > 27000 then
@@ -4626,9 +4527,8 @@ if MenuBridge then
                 local page = bridge:add_menu(`vi_emotes_rdr_{p}`, `VI Emotes: {first}-{last}`, "")
                 for i = first, last do
                     local emote = rdr_emotes[i]
-                    local new_tag = if emote.is_experimental then "  [EXP]" elseif emote.is_new then "  [NEW]" else ""
                     local mark = if emote.walk then "  (W)" else ""
-                    page:add_action(`e{i}`, emote.label .. new_tag .. mark, "", function()
+                    page:add_action(`e{i}`, emote.label .. mark, "", function()
                         enqueue({ kind = "play", emote = emote })
                     end)
                 end
@@ -4636,7 +4536,7 @@ if MenuBridge then
                 vise.wait(0)
             end
             if p <= total then
-                search_page:set_label("tip", `Search all {#rdr_emotes} emotes in the wheel (type A-Z)`)
+                search_page:set_label("tip", `Search all {#rdr_emotes} emotes in the wheel (press ALT)`)
             end
             vise.wait(0)
             bridge:sync(true)
@@ -4746,6 +4646,8 @@ local function key_pressed(name: string): boolean
     return ok and r == true
 end
 
+vx.pad_seen = {}
+vx.axis_seen = {}
 local function pad_down(name: string, allow_rs: boolean?): boolean
     if pad_is_rs(name) and not allow_rs then
         return false
@@ -4766,6 +4668,23 @@ local function pad_down(name: string, allow_rs: boolean?): boolean
             return true
         end
     end
+    -- Fallback for pads only the game sees: up to 7 natives per button. With the wheel closed and
+    -- no button held it is asked every 3rd tick (~50 ms), otherwise every tick.
+    local seen = vx.pad_seen[name]
+    local age = if ui.wheel_open or hold_down then 1 else 3
+    if seen and vx.tick_n - seen.t < age then
+        return seen.v
+    end
+    if not seen then
+        seen = { t = 0, v = false }
+        vx.pad_seen[name] = seen
+    end
+    seen.t = vx.tick_n
+    seen.v = vx.pad_native(name)
+    return seen.v
+end
+
+function vx.pad_native(name: string): boolean
     local hashes = GAME_PAD_BTNS[name]
     if hashes and vise.native.available() then
         for _, h in ipairs(hashes) do
@@ -4807,6 +4726,22 @@ local function pad_axis(name: string): number
     if ok and type(r) == "number" and math.abs(r) > 0.05 then
         return r
     end
+    -- Shared by the input and worker handlers of one tick. A centred stick is re-read every 3rd
+    -- tick while the wheel is closed; a moving one every tick.
+    local seen = vx.axis_seen[name]
+    if seen and vx.tick_n - seen.t < (if ui.wheel_open or seen.v ~= 0 then 1 else 3) then
+        return seen.v
+    end
+    if not seen then
+        seen = { t = 0, v = 0.0 }
+        vx.axis_seen[name] = seen
+    end
+    seen.t = vx.tick_n
+    seen.v = vx.axis_native(name)
+    return seen.v
+end
+
+function vx.axis_native(name: string): number
     local spec = GAME_PAD_AXES[name]
     if spec and vise.native.available() then
         local best = 0.0
@@ -4899,6 +4834,22 @@ local function open_wheel(open: boolean)
     end
 end
 
+-- Moves the cursor of the wheel. The plugin reports the raw mouse; a build that turns the mouse into
+-- the right stick (keyboard wheel, no raw movement seen) is read from there instead.
+function vx.feed_mouse()
+    local dx, dy = vx.m_dx or 0, vx.m_dy or 0
+    local l, r = vx.m_lmb == true, vx.m_rmb == true
+    vx.m_dx, vx.m_dy, vx.m_lmb, vx.m_rmb = 0, 0, false, false
+    vx.m_age = if dx ~= 0 or dy ~= 0 then 0 else (vx.m_age or 9) + vx.step
+    if vx.m_age > 1 and key_down(settings.wheel_key) then
+        local rx, ry = pad_axis("RX"), pad_axis("RY")
+        if rx * rx + ry * ry > 0.004 then
+            dx, dy = rx * vx.step * 1500, -ry * vx.step * 1500
+        end
+    end
+    pcall(vx.UIX.mouse, dx, dy, l, r, vx.step)
+end
+
 local function wheel_input()
     poll_pad_edges()
     if settings.pad_button ~= "B" and pad_pressed("B") then
@@ -4906,10 +4857,13 @@ local function wheel_input()
         wheel_cancelled = true
         return
     end
-    if settings.pad_button ~= "Y" and pad_pressed("Y") then
+    local in_locker = vx.UIX.locker_is_open()
+    if settings.pad_button ~= "Y" and pad_pressed("Y") and not in_locker then
         enqueue({ kind = "sync" })
     end
+    vx.feed_mouse()
     local ok_in, action, chosen = pcall(vx.UIX.input)
+    in_locker = in_locker or vx.UIX.locker_is_open()
     if not ok_in then
         vx.ui_input_errors = (vx.ui_input_errors or 0) + 1
         if vx.ui_input_errors <= 3 or vx.ui_input_errors % 300 == 0 then
@@ -4931,9 +4885,8 @@ local function wheel_input()
     local okt, typing_v = pcall(vx.UIX.is_typing)
     local typing = okt and typing_v == true
     local shift = key_down("SHIFT") or key_down("LSHIFT") or key_down("RSHIFT")
-    local alt = key_down("ALT") or key_down("LALT") or key_down("RALT")
     local reset_kb = settings.wheel_key ~= "R" and shift and key_pressed("R") and not typing
-    local reset_pad = settings.pad_button ~= "X" and pad_pressed("X")
+    local reset_pad = settings.pad_button ~= "X" and pad_pressed("X") and not in_locker
     if reset_kb or reset_pad then
         open_wheel(false)
         wheel_cancelled = true
@@ -4944,15 +4897,21 @@ local function wheel_input()
         return
     end
     if wheel_scroll ~= 0 then
-        if alt then
+        -- scroll down (negative delta) = next page, scroll up = previous page
+        if vx.UIX.volume_held() then
             vx.apply_volume(settings.music_volume + wheel_scroll * 0.05)
+        elseif vx.UIX.over_locker() then
+            vx.UIX.locker_scroll(wheel_scroll)
         elseif shift and not typing then
             pcall(vx.UIX.step_slot, -wheel_scroll)
         else
-            -- Fortnite convention: scroll down (negative delta) = next page (+1), scroll up = previous (-1)
             change_page(-wheel_scroll)
         end
         wheel_scroll = 0
+    end
+    if in_locker then -- the locker has its own keys
+        block_wheel_controls()
+        return
     end
     local pad_prev_btn = if settings.pad_page_mode == "BUMPERS" then "LB" else "LT"
     local pad_next_btn = if settings.pad_page_mode == "BUMPERS" then "RB" else "RT"
@@ -4974,7 +4933,7 @@ local function wheel_input()
         end
     end
     local rx, ry = pad_axis("RX"), pad_axis("RY")
-    if rx * rx + ry * ry > 0.36 and n > 0 then
+    if rx * rx + ry * ry > 0.36 and n > 0 and vx.m_age > 0.5 and not (vx.UIX.mouse_seen() and key_down(settings.wheel_key)) then
         local a = math.atan2(rx, ry) -- 0 at the top, clockwise
         if a < 0 then
             a += 2 * math.pi
@@ -5013,6 +4972,7 @@ end
 
 vise.on_tick(function(dt: number)
     local step = if dt > 0 and dt < 0.5 then dt else 1 / 60
+    vx.step = step
     local ok_take, uix_actions = pcall(vx.UIX.take)
     if not ok_take then
         vx.ui_take_errors = (vx.ui_take_errors or 0) + 1
@@ -5028,6 +4988,24 @@ vise.on_tick(function(dt: number)
                 vx.apply_volume(action.value)
             elseif kind == "volume_delta" then
                 vx.apply_volume(settings.music_volume + (tonumber(action.delta) or 0))
+            elseif kind == "speed" then
+                vx.set_speed(tonumber(action.delta) or 0)
+            elseif kind == "dj" then
+                vx.toggle_dj()
+            elseif kind == "conga" then
+                enqueue({ kind = "conga" })
+            elseif kind == "option" then
+                vx.set_option(action.id, tonumber(action.delta) or 1)
+            elseif kind == "boost" then
+                vx.next_boost()
+            elseif kind == "queue" and action.emote then
+                vx.enqueue_emote(action.emote)
+            elseif kind == "equip" or kind == "loadout" then
+                REQ.lock.apply(action)
+                vx.UIX.refresh_set(kind == "loadout" and not vx.UIX.locker_is_open())
+                vx.vol_save_t = 0.6
+            elseif kind == "category" then
+                vx.UIX.next_category(1)
             elseif kind == "page" then
                 change_page(tonumber(action.delta) or 0)
             elseif kind == "open_wheel" then
@@ -5079,6 +5057,24 @@ vise.on_tick(function(dt: number)
             vise.log(TAG .. "ui tick stopped: " .. string.sub(tostring(err_t), 1, 160))
         end
     end
+    -- Keep-alive for the pose plugin (1.0.64+): without it the plugin gives mouse and keys back to
+    -- the game 2 s after the wheel opened, while the wheel is still on screen.
+    if ui.wheel_open then
+        vx.wheel_ka_t = (vx.wheel_ka_t or 0) + step
+        if vx.wheel_ka_t >= 0.5 then
+            vx.wheel_ka_t = 0
+            pcall(vise.events.emit, "vi_emotes:pose", { cmd = "wheel_ka" })
+        end
+    else
+        vx.wheel_ka_t = 0
+    end
+    if vx.vol_save_t then
+        vx.vol_save_t -= step
+        if vx.vol_save_t <= 0 then
+            vx.vol_save_t = nil
+            save_settings()
+        end
+    end
     if vx.walk_reset then
         vx.walk_reset = false
         walk_asked = false
@@ -5087,13 +5083,16 @@ vise.on_tick(function(dt: number)
     if ui.toast_t > 0 then
         ui.toast_t -= step
     end
-    local wheel_blocked_vehicle = false
-    if not settings.wheel_in_vehicle and vise.native.available() then
+    -- Every tick while the wheel matters, else ~10 times a second
+    vx.veh_t = (vx.veh_t or 0) - step
+    if settings.wheel_in_vehicle then
+        vx.veh_block = false
+    elseif (vx.veh_t <= 0 or ui.wheel_open or hold_down or block_grace_t > 0) and vise.native.available() then
+        vx.veh_t = 0.1
         local ped = player_ped()
-        if ped and in_vehicle(ped, true) then
-            wheel_blocked_vehicle = true
-        end
+        vx.veh_block = ped ~= nil and in_vehicle(ped, true)
     end
+    local wheel_blocked_vehicle = vx.veh_block == true
 
     if block_grace_t > 0 then
         if wheel_blocked_vehicle then
@@ -5200,8 +5199,22 @@ vise.on_tick(function(dt: number)
         return
     end
 
-    if not ui.wheel_open and settings.wheel_key ~= settings.sync_key and key_pressed(settings.sync_key) then
+    if not vx.UIX.is_typing() and settings.wheel_key ~= settings.sync_key and key_pressed(settings.sync_key) then
         enqueue({ kind = "sync" })
+    end
+
+    -- quick emotes: numpad 1-8 plays the active set of the locker
+    if settings.quick_keys and not ui.wheel_open and not wheel_blocked_vehicle then
+        for i = 1, SLOTS do
+            if key_pressed("NUMPAD" .. i) then
+                local e = REQ.lock.quick(i)
+                if e then
+                    walk_asked = false
+                    enqueue({ kind = "play", emote = e })
+                end
+                break
+            end
+        end
     end
 
     -- Conga Line key / combo (1st key held, then the 2nd): in the wheel, and with the wheel closed
@@ -5213,6 +5226,7 @@ vise.on_tick(function(dt: number)
         and pad_down(cp, true) and (cpm == "" or pad_down(cpm, true))
     local conga_down = kb_ok or pad_ok
     if conga_down and not vx.conga_prev
+        and not (kb_ok and ui.wheel_open and (vx.UIX.is_typing() or vx.UIX.locker_is_open())) -- "c" typed into the search box
         and (ui.wheel_open or (settings.conga_anywhere and (current ~= nil or vx.conga_emote)))
     then
         enqueue({ kind = "conga" })
@@ -5360,10 +5374,15 @@ vise.on_tick(function(dt: number)
         -- runtime error, after which Y / wheel / reset would silently do nothing)
         vx.guarded("job " .. tostring(job.kind), function()
         if job.kind == "play" then
-            do_play(job.emote)
+            if not job.dj and not job.keep_queue then
+                table.clear(vx.queue) -- you picked something else
+            end
+            do_play(job.emote, false, job.dj)
         elseif job.kind == "stop" then
+            table.clear(vx.queue)
             do_stop(job.everyone == true)
         elseif job.kind == "reset" then
+            table.clear(vx.queue)
             do_reset()
         elseif job.kind == "sync" then
             do_sync()
@@ -5395,15 +5414,19 @@ vise.on_tick(function(dt: number)
     end
 
     local ped = player_ped()
-    -- prop_tick runs native probes and bone math; every frame is wasted work when no emote
-    -- with a prop is running. Step it at ~30 Hz instead (and only while a prop is alive).
-    vx.prop_tick_acc = (vx.prop_tick_acc or 0.0) + step
-    if vx.prop_tick_acc >= 0.033 then
-        prop_tick(vx.prop_tick_acc)
-        vx.prop_tick_acc = 0.0
-    end
     if is_game_paused() then
         return
+    end
+    if REQ.extra then
+        REQ.extra.boost_tick(step, dt, sync_on or #guest_list > 0)
+        if REQ.vfx_ok then
+            REQ.vfx.budget = (if settings.fx_amount == "LOW" then 0.35 elseif settings.fx_amount == "MEDIUM" then 0.65 else 1) * (1 - 0.5 * REQ.extra.level)
+        end
+    end
+    -- the player has been in the world for a moment: icons may be decoded now (see the HUD part)
+    if not vx.world_ready and ped then
+        vx.world_t = (vx.world_t or 0) + step
+        vx.world_ready = vx.world_t >= 3.0
     end
 
     if vx.idle_cfg_ped and not (current and current_posed and ped == vx.idle_cfg_ped) then
@@ -5477,11 +5500,16 @@ vise.on_tick(function(dt: number)
     end
 
     if current and ped then
-        current_t += step
+        local rate = vx.speed_now()
+        vx.speed_tick(ped, step)
+        if not vx.queue_tick() then
+            vx.dj_tick()
+        end
+        current_t += step * rate
         -- track the loop phase so switching to the walk clip (and back) keeps it instead of
         -- restarting at frame 0, which looked like the emote looping back on itself
         if current.loop_s and current.loop_s > 0.05 then
-            walk_phase = (walk_phase + step / current.loop_s) % 1.0
+            walk_phase = (walk_phase + step * rate / current.loop_s) % 1.0
         end
         if current_posed then
             set_ik_enabled(ped, false)
@@ -5503,8 +5531,24 @@ vise.on_tick(function(dt: number)
         -- one-shot emotes (RDR2 mod: loops=0) end with their intro (or one pass of the loop)
         local one_shot = if current.intro_s > 0 then current.intro_s else current.loop_s
         if not current.loop and current.kind == "rdr" and current_t > one_shot + 0.1 and vx.group_waiting ~= current then
-            do_stop(false)
+            local nxt = table.remove(vx.queue, 1)
+            if nxt then
+                enqueue({ kind = "play", emote = nxt, keep_queue = true })
+                current_t = -1 -- the next one starts with the next tick
+            else
+                do_stop(false)
+            end
         end
+    end
+
+    if REQ.cam and ped and (settings.dance_cam ~= "OFF" or REQ.cam.on) then
+        REQ.cam.mode = settings.dance_cam
+        local x, y, z = coords(ped)
+        if x then
+            vx.guarded("camera", REQ.cam.tick, ped, x, y, z, current ~= nil and not walking and not ui.wheel_open, step)
+        end
+    elseif REQ.cam and REQ.cam.on then
+        REQ.cam.stop()
     end
 
     check_t += step
@@ -5518,6 +5562,7 @@ vise.on_tick(function(dt: number)
             local hurt = hp ~= nil and start_health ~= nil and hp < (start_health :: number)
             if not can_emote(ped) or busy(ped) or hurt then
                 -- got hit, fell, entered a car, started a fight...
+                table.clear(vx.queue)
                 do_stop(false)
             end
         end
@@ -5551,48 +5596,100 @@ end)
 -- The wheel, the search overlay, the HUD toast and the status cards are drawn by
 -- scripts/lib/vi_emotes_ui.luau (vx.UIX); this section pre-warms textures and forwards frames.
 
--- Pre-warm wheel background, selection wedges, glow and emote icons in the background
--- (one per HUD frame at alpha 0, never while the wheel is open) so opening the wheel or
--- searching never decodes PNGs synchronously on the render thread.
-local prewarm_list: { string } = {}
-local prewarm_idx = 1
-;(function() -- own frame: keeps these temporaries out of the main chunk's 200 registers
-    local seen_tex: { [string]: boolean } = {}
-    local function push_tex(p: string?)
-        if type(p) == "string" and p ~= "" and not seen_tex[p] then
-            seen_tex[p] = true
-            table.insert(prewarm_list, p)
+-- Textures: draw_image decodes a PNG synchronously on the render thread the first time it sees a
+-- path and keeps it in memory. Up to 0.3.5 every one of the 1,000+ emote icons was decoded one by
+-- one right after start, on top of the game's own loading. Now only the active wheel's art, the
+-- first page and the pages next to the one you look at are decoded ahead, and never before the
+-- player is in the world. An icon that is not ready yet costs at most two decodes per frame.
+vx.warm = { seen = {}, q = {}, left = 0, frame = 0, style = nil, pages = nil, page = nil }
+
+function vx.warm_push(p: string?)
+    if type(p) == "string" and p ~= "" and not vx.warm.seen[p] then
+        table.insert(vx.warm.q, p)
+    end
+end
+
+-- may this icon be drawn now? (true once decoded, or while this frame's decode budget lasts)
+function vx.icon_ready(p: string): boolean
+    local w = vx.warm
+    if w.seen[p] then
+        return true
+    end
+    if w.left <= 0 then
+        return false
+    end
+    w.left -= 1
+    w.seen[p] = true
+    return true
+end
+
+function vx.warm_plan()
+    local w = vx.warm
+    local style = settings.wheel_style
+    -- the page list on screen: a new table whenever the search or the catalog changes
+    local list = vx.UIX.page_list()
+    if w.style == style and w.pages == list and w.page == ui.page then
+        return
+    end
+    w.style, w.pages, w.page = style, list, ui.page
+    table.clear(w.q)
+    if style == "CLASSIC" then
+        vx.warm_push(UI_DIR .. "wheel_base.png")
+        for i = 1, SLOTS do
+            vx.warm_push(UI_DIR .. `wheel_sel_{i}.png`)
+        end
+        vx.warm_push(UI_DIR .. "glow.png")
+    else
+        vx.warm_push(UI_DIR .. "fn/fn_vignette.png")
+        vx.warm_push(UI_DIR .. "fn/fn_glow.png")
+        vx.warm_push(UI_DIR .. "fn/fn_wheel_base.png")
+        for i = 0, SLOTS - 1 do
+            vx.warm_push(UI_DIR .. `fn/fn_sel_{i}.png`)
+            vx.warm_push(UI_DIR .. `fn/fn_arc_{i}.png`)
         end
     end
-    push_tex(UI_DIR .. "wheel_base.png")
-    for i = 1, SLOTS do
-        push_tex(UI_DIR .. `wheel_sel_{i}.png`)
+    local n = vx.UIX.page_count()
+    if n > 0 then
+        for _, d in ipairs({ 0, 1, -1 }) do
+            for _, e in ipairs(vx.UIX.page((ui.page - 1 + d) % n + 1) or {}) do
+                vx.warm_push(vx.UIX.icon_path(e))
+            end
+        end
     end
-    push_tex(UI_DIR .. "fn/fn_vignette.png")
-    push_tex(UI_DIR .. "fn/fn_glow.png")
-    push_tex(UI_DIR .. "fn/fn_wheel_base.png")
-    for i = 0, SLOTS - 1 do
-        push_tex(UI_DIR .. `fn/fn_sel_{i}.png`)
-        push_tex(UI_DIR .. `fn/fn_arc_{i}.png`)
+end
+
+function vx.warm_step()
+    local w = vx.warm
+    w.left = 2
+    if not vx.world_ready then
+        return
     end
-    push_tex(UI_DIR .. "glow.png")
-    for _, e in ipairs(rdr_emotes) do
-        push_tex(e.icon)
+    if not w.fonts then
+        w.fonts = true
+        vx.UIX.load_fonts() -- eight font files: not on the frame the wheel opens
     end
-end)()
+    vx.warm_plan()
+    w.frame += 1
+    if w.frame % 3 ~= 0 then
+        return
+    end
+    while #w.q > 0 do
+        local p = table.remove(w.q, 1)
+        if not w.seen[p] then
+            w.seen[p] = true
+            w.left -= 1
+            pcall(vise.ui.draw_image, p, 0, 0, 1, 1, 1, 1, 1, 0)
+            break
+        end
+    end
+end
 
 vise.ui.on_hud(function()
     local ok, vw, vh = pcall(vise.ui.viewport_size)
     if not ok or not vw or vw <= 0 or vh <= 0 then
         return
     end
-    -- Pre-warm at most one texture per HUD frame and never while the wheel is open: each
-    -- warm-up is a synchronous PNG decode on the render thread and two per frame showed up
-    -- as 100-190 ms perf hitches in vise.log.
-    if not ui.wheel_open and prewarm_idx <= #prewarm_list then
-        pcall(vise.ui.draw_image, prewarm_list[prewarm_idx], 0, 0, 1, 1, 1, 1, 1, 0)
-        prewarm_idx += 1
-    end
+    vx.guarded("icon warm-up", vx.warm_step)
     -- One pcall around the whole HUD body: a draw failure must never take the HUD callback down.
     local ok_d, err_d = pcall(function()
         if ui.wheel_open then
@@ -5617,12 +5714,22 @@ end)
 -- Cleanup on reload / removal
 -- ---------------------------------------------------------------------------
 
+if REQ.extra then
+    REQ.extra.boost, REQ.extra.target = settings.boost, settings.boost_target
+end
+
 vise.on_unload(function(reason: string)
+    if vx.vol_save_t then
+        vx.vol_save_t = nil
+        save_settings()
+    end
     if reason == "shutdown" then
         return
     end
+    if REQ.cam then
+        pcall(REQ.cam.stop)
+    end
     set_pause_state(false)
-    prop_stop_all()
     music_stop()
     pose_stop(nil)
     vx.group_release()

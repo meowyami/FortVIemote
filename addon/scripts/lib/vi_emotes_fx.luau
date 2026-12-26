@@ -8,6 +8,9 @@ local camera=nil
 local reported_draws={}
 local probes={}
 local last_probe=-1
+-- "play" events arm every effect. Asking the plugin what already runs is only needed after a hot
+-- reload or after switching effects back on, so it stops a few seconds later.
+local probe_until=6
 local projection_x,projection_y=buffer.create(4),buffer.create(4)
 local TAG="[VI FX] "
 local function call(n,s,...)return pcall(vise.native.call,n,s,...)end
@@ -98,6 +101,7 @@ local fx_on=true
 vise.events.on("vi_emotes:pose",function(msg)
  if type(msg)~="table"then return end
  if msg.cmd=="fx"then
+  if not fx_on and msg.on~="0"then probe_until=now+6 end
   fx_on=msg.on~="0"
   if not fx_on then
    table.clear(draws);table.clear(states);table.clear(probes)
@@ -153,7 +157,7 @@ vise.on_tick(function(dt)
  camera=nil
  if paused or not fx_on then return end
  now+=math.clamp(dt,0,.1)
- if now-last_probe>=.5 then
+ if now<probe_until and now-last_probe>=.5 then
   last_probe=now
   local ok,ped=call("PLAYER::PLAYER_PED_ID","->h")
   if ok and type(ped)=="string"and #ped==16 and valid(ped)then
