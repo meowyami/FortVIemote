@@ -2,7 +2,7 @@
 
 ## Upstream projects
 
-### VI Emotes v1.2.1
+### VI Emotes v2.0.1
 
 - Repository: <https://github.com/skicarver522/VI-Emotes>
 - Authors: skicarver522 and VI Emotes Contributors
