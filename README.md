@@ -1,13 +1,9 @@
 # VI Emotes – Fortnite Add-On (1,075 Emotes)
 
-> **v0.3.5 hotfix 1 (2026-12-22) — prerelease.** The build is `v0.3.5-hotfix1.zip`. It
-> fixes the UI crash of the v0.3.5 prerelease (the wheel's state table was declared after
-> the tick that used it). Not played through in game yet. Release notes:
-> [`CHANGELOG.md`](CHANGELOG.md), [`RELEASE-v0.3.5-hotfix1.txt`](RELEASE-v0.3.5-hotfix1.txt).
-> Download: [`v0.3.5-hotfix1`](https://github.com/meowyami/FortVIEmote/releases/tag/v0.3.5-hotfix1).
+> Download: [`v0.3.8`](https://github.com/meowyami/FortVIEmote/releases/tag/v0.3.8).
 > Drop `plugins/` and `scripts/` into your GTA VI / VISE folder.
 
-An modified version of **[VI Emotes v1.2.1](https://github.com/skicarver522/VI-Emotes)** (GTA VI, VISE) that
+An modified version of **[VI Emotes v2.0.1](https://github.com/skicarver522/VI-Emotes)** (GTA VI, VISE) that
 extends the emote wheel from 129 to **1,075 emotes** (129 original + 946 Fortnite), with the
 **VI-Emotes 2.0.1 Fortnite wheel** as the default wheel, group emotes, a Conga Line, a locker
 panel, favourites, instant search and source-timed visual effects.
