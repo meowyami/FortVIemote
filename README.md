@@ -12,16 +12,6 @@ extends the emote wheel from 129 to **1,075 emotes** (129 original + 946 Fortnit
 **VI-Emotes 2.0.1 Fortnite wheel** as the default wheel, group emotes, a Conga Line, a locker
 panel, favourites, instant search and source-timed visual effects.
 
-### What's new in v0.3.5
-
-- **The Fortnite wheel is the default** (`wheel_style = "FORTNITE"`): the fork's wheel art,
-  fonts and timings. `wheel_style = "CLASSIC"` brings back the GTA VI night wheel.
-- **Group emotes** and the **Conga Line** (C / RS + D-Pad Up).
-- **28 more emotes** the fork had, 1,075 in total, 135 wheel pages.
-- The fork's newer pose plugin (`vi-emotes-pose.asi` 1.0.64).
-- The locker works under the Fortnite wheel too (L / pad Y).
-- Settings version 15.
-
 > Fan project, non-commercial. Fortnite is a trademark of Epic Games. See [Credits & licenses](#credits--licenses).
 
 ---
